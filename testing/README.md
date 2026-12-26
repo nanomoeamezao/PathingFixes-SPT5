@@ -170,7 +170,9 @@ python -B testing/focus.py testing/work --attempt $attempt --baseline $baseline 
 
 The runner checks the actual stock file and original fill, then stages only the two verified replacements in its disposable copy. The trial label and recipe hash bind the attempt to the registration evidence. A valid trial needs one original Road surface, the expected agent, a different registered fill handle, confirmation that the original data was emptied, stable links and clean restoration. A surface object can retain its original handle after its data is emptied.
 
-For the full cold trial, omit `-Focus` in both runs and use `-Mode Walk -Walks <file>` with the same explicit walk file. Select the original attempt in the `Pathing` stack for `--baseline` and the candidate attempt in `PathingTrial` for `--attempt`. Add `--full` to the scoring command above. Both modes require matching controls and allow the two pinned replacement files. Missing or changed baseline samples keep the corresponding archived route cases unresolved. Generic reports and bot-trial exports exclude these experiments. Compare missing samples, activation and access separately. Controlled player movement cannot verify bot navigation, combat handoff or extraction.
+For the full cold trial, omit `-Focus` in both runs and use `-Mode Walk -Walks <file>` with the same explicit walk file. Select the original attempt in the `Pathing` stack for `--baseline` and the candidate attempt in `PathingTrial` for `--attempt`. Add `--full` to the scoring command above. Both modes require matching controls and allow the two pinned replacement files.
+
+Missing requests and changed samples stay unresolved. The scorer also lists `changed_baseline` when the original fill gives a different result on the same samples. A route that already works on the new baseline cannot demonstrate a repair. Generic reports and bot-trial exports exclude these experiments. Controlled player movement cannot verify bot navigation, combat handoff or extraction.
 
 ## Inspecting missing floor
 

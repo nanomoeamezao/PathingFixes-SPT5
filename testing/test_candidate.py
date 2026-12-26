@@ -83,9 +83,7 @@ class CandidateTests(unittest.TestCase):
         return attempt, identity
 
     def test_scoring_requires_matched_controls_and_samples(self):
-        trial, identity = self.attempt()
-        archival = navigation_capture(trial, capture, candidate=identity)
-        key, = archival["routes"]
+        trial, _ = self.attempt()
         argv = ["focus.py", str(self.root), "--full", "--attempt", str(trial),
                 "--candidate", str(self.recipe), "--sha256", self.pin]
 
@@ -100,14 +98,20 @@ class CandidateTests(unittest.TestCase):
                     return error.code, stderr.getvalue()
             return code, json.loads(stdout.getvalue())["recoveries"]
 
-        def baseline(batch, sample=SAMPLE, change=None):
-            path = capture_fixture(self.root / batch, "Pathing", [("point", "partial", {}, sample)],
+        def baseline(batch, sample=SAMPLE, change=None, status="partial"):
+            path = capture_fixture(self.root / batch, "Pathing", [("point", status, {}, sample)],
                                    map_id="Interchange", scanner_agent=AGENT, observation=registered, change=change)
             self.assertTrue(navigation_capture(path, capture)["valid"])
             return path
 
+        archival = navigation_capture(baseline("archived"), capture)
+        key, = archival["routes"]
         self.assertIn("--baseline", replay()[1])
-        self.assertEqual(replay(baseline("matched")), (0, dict(exact={"complete": 1}, different_samples=[], unmatched=[])))
+        code, result = replay(baseline("matched"))
+        self.assertEqual((code, result["exact"]), (0, {"complete": 1}))
+        code, result = replay(baseline("already-clear", status="complete"))
+        self.assertEqual((code, result["exact"]), (1, {}))
+        self.assertEqual(len(result["changed_baseline"]), 1)
         mismatch = baseline("different-settings", change=lambda data: data["fixed"]["settings"][0].update(sha256="F" * 64))
         self.assertEqual(replay(mismatch)[0], 2)
         self.assertIn("different trial controls", replay(mismatch)[1])

@@ -13,16 +13,18 @@ from route_cases import replay, saved_attempt
 
 def score(observed, reference, keys, baseline=None):
     captures = (observed, reference) if baseline is None else (observed, reference, baseline)
-    exact, different, missing = Counter(), [], []
+    exact, different, missing, changed = Counter(), [], [], []
     for key in keys:
         sample = reference["samples"].get(key)
         if any(key not in row["routes"] for row in captures):
             missing.append(key)
         elif sample is None or any(row["samples"].get(key) != sample for row in captures):
             different.append(key)
+        elif baseline is not None and baseline["routes"][key] != reference["routes"][key]:
+            changed.append(key)
         else:
             exact[observed["routes"][key]] += 1
-    return dict(exact=dict(exact), different_samples=different, unmatched=missing)
+    return dict(exact=dict(exact), different_samples=different, unmatched=missing, changed_baseline=changed)
 
 
 def forward_results(observed, reference, keys, records, *, unresolved=()):
@@ -133,16 +135,15 @@ def main():
         except (OSError, ValueError) as error:
             parser.error(str(error))
     result = {name: score(trial, filled, keys, baseline) for name, keys in groups.items()}
-    unresolved = any(group["different_samples"] or group["unmatched"] for group in result.values())
+    unresolved = {name: set(group["different_samples"] + group["unmatched"] + group["changed_baseline"])
+                  for name, group in result.items()}
     if not args.full:
         with (args.attempt / "scan.jsonl").open(encoding="utf-8-sig") as src:
             records = [row for row in map(json.loads, src) if row["kind"] == "forward_legs"]
-        recoveries = result["recoveries"]
-        unresolved_recoveries = set(recoveries["different_samples"]) | set(recoveries["unmatched"])
         result["forward_checks"] = forward_results(trial, filled, groups["recoveries"], records,
-                                                   unresolved=unresolved_recoveries)
+                                                   unresolved=unresolved["recoveries"])
     print(json.dumps(result, allow_nan=False))
-    return int(unresolved)
+    return int(any(unresolved.values()))
 
 
 if __name__ == "__main__":
