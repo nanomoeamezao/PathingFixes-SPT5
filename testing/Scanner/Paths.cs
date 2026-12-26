@@ -246,6 +246,9 @@ public sealed partial class Scan
         Write("exit_gap", new { target = target.Key, target.State, radius, distance_short = gap,
             last = gap.HasValue ? Point(edge) : null, support = gap.HasValue && GroundSupported(edge),
             hazard = gap.HasValue ? FindDanger(edge) : null, approach_limit = ExitApproachLimit });
+        if (target.Active && target.State is not ("Hidden" or "NotPresent")
+            && RebuildWindow.For(request.Map, target.Name, 0, 0) != null)
+            foreach (var step in SurveyApproach(target, volume, gap.HasValue ? edge : null)) yield return step;
     }
 
     private static void Collect(Approach candidate, List<Approach> probes, ref bool wrongFloor)
@@ -291,7 +294,7 @@ public sealed partial class Scan
                 var delta = hit.position.y - seed.y;
                 if (gap < nearestGap && gap <= ExitApproachLimit && Math.Abs(delta) <= 1.5f && GroundSupported(hit.position))
                 {
-                    nearest = new Approach(hit.position, false, delta, true);
+                    nearest = new Approach(hit.position, Inside(volume, hit.position), delta, true);
                     nearestGap = gap;
                 }
                 yield return null;

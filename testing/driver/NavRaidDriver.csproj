@@ -7,9 +7,10 @@
     <RaidToolsDir Condition="'$(RaidToolsDir)' == ''">$(MSBuildThisFileDirectory)../../../SPT-Raid-Tools</RaidToolsDir>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="StackChecks/**/*.cs" />
     <Compile Include="$(RaidToolsDir)/driver/TestDisplay.cs" Link="TestDisplay.cs" />
-    <Loader Include="BepInEx.Core;BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;0Harmony" />
-    <Game Include="Assembly-CSharp;Assembly-CSharp-firstpass;BSG.GameSettings;Comfort;Comfort.Unity;CoreServices;Diz.Binding;Il2Cppmscorlib;Il2CppSystem;Il2CppSystem.Core;NetworkPackets;PlayerEnums;Sirenix.Serialization;UnityEngine.CoreModule;UnityEngine.UI;Unity.TextMeshPro" />
+    <Loader Include="BepInEx.Core;BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;0Harmony;SemanticVersioning" />
+    <Game Include="Assembly-CSharp;Assembly-CSharp-firstpass;BSG.GameSettings;Comfort;Comfort.Unity;CoreServices;Diz.Binding;Il2Cppmscorlib;Il2CppSystem;Il2CppSystem.Core;NetworkPackets;PlayerEnums;Sirenix.Serialization;Unity.AI.Navigation;UnityEngine.AIModule;UnityEngine.CoreModule;UnityEngine.UI;Unity.TextMeshPro" />
     <Reference Include="@(Loader)" HintPath="$(SPTPath)/BepInEx/core/%(Identity).dll" Private="false" />
     <Reference Include="@(Game)" HintPath="$(SPTPath)/BepInEx/interop/%(Identity).dll" Private="false" />
   </ItemGroup>

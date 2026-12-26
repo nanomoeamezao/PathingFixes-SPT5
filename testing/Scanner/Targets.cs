@@ -141,7 +141,8 @@ public sealed partial class Scan
                 var at = trigger.transform.position;
                 var volume = trigger.GetComponent<Collider>();
                 var id = string.IsNullOrEmpty(trigger.Id) ? trigger.name : trigger.Id;
-                Register(new Target(SceneKey("quest_trigger", id, at), "quest_trigger", trigger.name, at,
+                var label = id == trigger.name ? id : $"{id}/{trigger.name}";
+                Register(new Target(SceneKey("quest_trigger", label, at), "quest_trigger", trigger.name, at,
                     "present", trigger.gameObject.activeInHierarchy && trigger.enabled,
                     Zone: id, Volume: volume), late);
             }

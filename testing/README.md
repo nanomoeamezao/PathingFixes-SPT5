@@ -7,8 +7,8 @@ OpenAI Codex developed the scanner and walker using the isolated launch from the
 Use separate sibling checkouts. From their parent directory run
 
 ```powershell
-git clone https://github.com/nanomoeamezao/PathingFixes-SPT5.git pathing-fixes-spt5
-git clone https://github.com/nanomoeamezao/ORBIT-for-SPT-5.git orbit-spt5
+git clone -b navigation-comparison https://github.com/nanomoeamezao/PathingFixes-SPT5.git pathing-fixes-spt5
+git clone -b navigation-comparison https://github.com/nanomoeamezao/ORBIT-for-SPT-5.git orbit-spt5
 git clone https://github.com/nanomoeamezao/SPT-Raid-Tools.git
 Set-Location pathing-fixes-spt5
 ```
@@ -85,7 +85,75 @@ The scanner checks the whole spawn catalogue for a settled mesh. It selects a co
 
 Use the scanner JSONL and reporting tools to assess reachability and traversal. The runner's `complete` status confirms the raid lifecycle and scanner completion in scan modes. Populated completion confirms the observation period and cleanup. Assess objectives, handoffs, loot transfer and actual bot extraction from their individual evidence. Keep `runtime`, `work`, captures, logs and profiles private.
 
+## Comparing navigation providers
+
+OpenAI Codex added the [staging checks](stage.ps1), [registration probe](driver/NavigationProbe.cs) and [paired report](navigation_report.py). Use the SAIN preparation above to supply [the SPT 5 Waypoints port](https://github.com/NeoMindStd/SPT-Waypoints/tree/a49fd40e129cc1fe521b0b0521f1dee67a627612). Get the `navmesh` directory from [DrakiaXYZ's 1.9.0 release](https://github.com/DrakiaXYZ/SPT-Waypoints/releases/tag/1.9.0). Keep the port DLL. The runner checks bundle hashes and stages only the requested map in the disposable runtime. Both Factory variants use `factory4`, and both Ground Zero variants use `sandbox`.
+
+The [companion Waypoints branch](https://github.com/nanomoeamezao/SPT-Waypoints/blob/navigation-comparison/SPT5/README.md) fixes duplicate links found on Streets. For the repaired comparison use that build in the test package, or supply `-WaypointsDll` with its DLL path on the bundled runs. The runner stages it only for the test and fingerprints the actual file. Without the override it uses the private runtime's copy.
+
+The four comparisons use the same test profile and no bots. They temporarily remove SAIN, BigBrain and ORBIT to isolate the navigation providers. `Stock` uses EFT navigation, `Pathing` adds Pathing Fixes, `Waypoints` uses Waypoints with its map bundle and `Combined` loads both plugins. Run the following in PowerShell from the repository root with `WAYPOINTS_NAVMESH` pointing to the extracted folder.
+
+```powershell
+& ./testing/test_stage.ps1 -WaypointsNavmesh $env:WAYPOINTS_NAVMESH
+foreach ($provider in 'Stock','Waypoints','Pathing','Combined') {
+    & ./testing/run.ps1 -Map factory4_day -Mode Scan -Variant Candidate -Navigation $provider -Batch factory-survey -Invisible
+}
+python -B testing/report.py testing/work/factory-survey --navigation --output testing/work/factory-survey.json
+```
+
+Use the same batch for matching inputs. Start a new batch after changing builds, settings or route requests. The driver records the loaded plugins, patch owners, original surfaces, replacement handles, door links and settled state in each attempt's `navigation.json`. Check the run's `valid` flag and the pair's `comparable` flag before interpreting changes. A successful return to the menu alone cannot establish that the intended geometry was active. A fallback, ambiguous registration or conflicting providers disqualify that comparison.
+
+On `Sandbox_high`, the level adjustment may generate repeatable quests when the game saves. Discard a run if its quest snapshot changes. For a repeat, prepare a separate copy of the disposable SAINTest seed under `testing/work` using the same profile filename. Copy both the active repeatable quest definitions and their matching new available quest rows from the same high-level calibration raid. Preserve existing objectives, inventory and notes. Pass the file to each provider with `-HighLevelSeed` before the repeatables expire. The runner checks the private profile identity, fingerprints that input and compares the saved quest state against it. The original seed remains unchanged.
+
+The paired report matches target and anchor identities, coordinates, direction and access conditions. It separates differing or missing sampled endpoints under `exact_samples`. The top-level gains and regressions use the scanner's obstruction checks. The `mesh_only` section asks whether Unity reached the requested target even when a door, obstacle or hazard prevents traversal. Both are path queries. Only `Walk` records physical movement. Flare and secret-item exits are excluded from these scores.
+
+The report lists collocated scene spawns with the same identity and conflicting activation under `excluded_spawns`. It excludes those targets and origins. Conflicting results for a remaining route invalidate the run.
+
+For a separate gameplay check, keep the full stack and pass the bundle folder explicitly.
+
+```powershell
+& ./testing/run.ps1 -Map factory4_day -Mode Populated -Variant Candidate -WithOrbit -WaypointsNavmesh $env:WAYPOINTS_NAVMESH -Batch factory-bots -Invisible
+python -B testing/report.py testing/work/factory-bots --output testing/work/factory-bots.json
+```
+
+## Inspecting missing floor
+
+[The approach survey and rebuild preview](Scanner/Rebuild.cs) run inside the game. A survey checks priority exits without a supported interior. It searches for a supported edge and samples the straight approach at half-metre intervals. The `approach_profile` row records floor breaks, slope, standing clearance, walls and known hazards. A blocked straight approach leaves alternate routes open for investigation.
+
+To try a temporary local build, use a separate empty Candidate scan. The [area limits](Scanner/RebuildWindow.cs) restrict the preview to the listed map and exit combinations. The example uses one of Shoreline's vehicle approaches.
+
+```powershell
+& ./testing/run.ps1 -Map Shoreline -Mode Scan -Variant Candidate -Navigation Pathing -Batch vehicle-preview -RebuildTarget 'Shorl_V-Ex' -Invisible
+```
+
+Inspect the `rebuild` row in the attempt's `scan.jsonl`. Once the ordinary survey has finished, the preview collects physics colliders inside a bounded box, uses the observed agent settings and asks Unity to build a mesh in memory. It checks for a supported endpoint inside the actual trigger and queries a path from the previous edge. The handle is removed before teardown. An unavailable exit or a missing bounded gap records a diagnostic instead of building. Preview runs are excluded from paired scores. A floor inside a trigger can still be disconnected, dangerous, gated or inaccessible from a real spawn. No replacement bundle is exported or installed.
+
 ## Reading the evidence
+
+For a regular exit where the centre route crosses a drop inside the trigger, try a separate forward walk with `"first_entry": true`. Use the exact exit key and the same external origin. The [entry probe](Scanner/Walk.cs) requires a complete, unblocked path to an active exit without additional requirements or switches. It samples along that path for supported floor inside the live trigger and asks Unity for a fresh route from the original start. The new path and walk use the origin prefix `approach:`. The ordinary query remains in the capture. A missing or blocked alternative records `no_supported_entry`. A successful walk still needs an outside start, measured movement, the correct floor and actual entry.
+
+The Streets check used this request on EFT 48982 with `-Mode Walk -Variant Candidate -Map TarkovStreets -Navigation Combined -ChanceExtracts -Invisible`. Save the array in a JSON file and pass it with `-Walks`. Include the bundle folder and the companion DLL as described above.
+
+```json
+[
+  {
+    "target": "exit:E8_yard@-148.95,1.79,500.15",
+    "origin": "spawn:3c1d2c05-3f5b-42da-82d0-5a3b0deb3263",
+    "direction": "forward",
+    "first_entry": true
+  }
+]
+```
+
+The [walker](Scanner/Walk.cs) stages the player once, then follows the recorded path under movement input. Long straight segments have extra checkpoints roughly 1.8 m apart. On a slope, a line between two corners can pass above or below the walking surface. For an intermediate point only, a downward ray can adjust its height within 1.25 m if the slope and nearby navigation support pass the floor checks. Each adjustment produces a `walk_floor` row with the original point and measured floor. The original corners, destination, entry checks and movement limits stay unchanged.
+
+The [comparison report](https://github.com/nanomoeamezao/ORBIT-for-SPT-5/blob/navigation-comparison/NAVIGATION-COMPARISON.md) shows where those checks mattered on Lighthouse. Compare the original `path` corners between attempts before attributing a movement change to the walker.
+
+The walk allowance is 0.75 seconds per planned metre with a 90 second minimum and 270 second maximum. The 4.5 second stall check still applies. The scanner's eight minute total work budget includes all walks in one raid. Split long requests across raids if necessary.
+
+Export a verified, regular exit walk with `python -B testing/report.py ATTEMPT --bot-trial TARGET ORIGIN --output testing/work/trial.json`. The exporter keeps every original corner and inserts only the measured heights at matching intermediate points, in order. An adjustment outside the route or a route over 128 points stops the export. The bot observer independently checks clearance, floor support, eligibility and departure in a new populated raid.
+
+For uneven terrain, add `--measured` to export the player's actual starting position, ordered checkpoint positions and final position. This option requires a verified walk and a continuous sequence of up to 128 positions, each within 2.5 m of the preceding one. The observer still checks every segment and the live trigger. Use the full `approach:` origin from the walk row for a first-entry capture. Keep results for the two export methods separate.
 
 The population report counts unassisted departures in `exits`. It reports a controlled departure separately in `trial`. For `trial: extracted`, the trial record must agree with the independent departure, live leave and roster removal for the same bot and exit. A staged bot can register a jump in the general observer before scoring. The controlled observer checks continuity during the scored walk. When an ID reappears after confirmed removal, the report starts a new bot history and ignores the inventory delta on its first sample.
 

@@ -35,8 +35,8 @@ public sealed partial class Scan : BasePlugin
     private Vector3 previousMeshPoint;
 
     private sealed record Request(string Run, string Map, string Mode, string Variant, int World,
-        string Output, string Profile, string Build, string? Feed, string? Catalog, WalkRequest[]? Walks);
-    private sealed record WalkRequest(string Target, string Origin, string Direction, bool OpenDoor = false);
+        string Output, string Profile, string Build, string? Feed, string? Catalog, WalkRequest[]? Walks, string? RebuildTarget);
+    private sealed record WalkRequest(string Target, string Origin, string Direction, bool OpenDoor = false, bool FirstEntry = false);
 
     public override void Load()
     {
@@ -52,11 +52,15 @@ public sealed partial class Scan : BasePlugin
                 || request.Mode is not ("Scan" or "Walk") || request.Variant is not ("Reference" or "Candidate")
                 || string.IsNullOrWhiteSpace(request.Output) || !AbsoluteFile(request.Output)
                 || !AbsoluteFile(request.Feed) || !AbsoluteFile(request.Catalog)
+                || request.RebuildTarget != null && (request.Variant != "Candidate" || request.Mode != "Scan"
+                    || request.Feed != null || RebuildWindow.For(request.Map, request.RebuildTarget, 0, 0) == null)
                 || (request.Walks?.Length ?? 0) > 16
                 || request.Walks is { Length: > 0 } walks && walks.Any(w => w?.OpenDoor == true)
                     && (request.Mode != "Walk" || walks.Length != 1 || walks[0].Direction != "forward"
                         || walks[0].Target?.StartsWith("door:", StringComparison.Ordinal) != true)
                 || request.Walks?.Any(w => w == null || string.IsNullOrWhiteSpace(w.Target)
+                    || w.FirstEntry && (request.Mode != "Walk" || w.OpenDoor || w.Direction != "forward"
+                        || !w.Target.StartsWith("exit:", StringComparison.Ordinal))
                     || string.IsNullOrWhiteSpace(w.Origin) || w.Direction is not ("forward" or "reverse")) == true)
                 throw new InvalidDataException("Invalid scanner request.");
             output = new StreamWriter(File.Open(request.Output, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
@@ -242,6 +246,8 @@ public sealed partial class Scan : BasePlugin
         foreach (var step in Discover(true)) yield return step;
         foreach (var step in ProbeTargets()) yield return step;
         foreach (var step in MatchCatalog()) yield return step;
+        if (request.RebuildTarget != null)
+            foreach (var step in PreviewRebuild(request.RebuildTarget)) yield return step;
     }
 
     private void Fail(string reason, Exception error)

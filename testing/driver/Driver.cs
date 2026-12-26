@@ -12,6 +12,7 @@ using EFT.UI.Screens;
 using HarmonyLib;
 using Il2CppInterop.Runtime.Injection;
 using UnityEngine;
+using static RaidDriver.NavigationStack;
 
 namespace RaidDriver;
 
@@ -25,7 +26,7 @@ public sealed class Driver : BasePlugin
     private enum Phase { Menu, Entry, Raid, Results, Done }
 
     private Phase phase;
-    private const string PathingFixesId = "com.fums.pathingfixes";
+    private const string BigBrainId = "xyz.drakia.bigbrain";
     private const string OrbitId = "com.chazut.orbit";
     private const string OrbitObserverId = "local.spt.orbitobserver";
     private const string SainId = "me.sol.sain";
@@ -36,12 +37,14 @@ public sealed class Driver : BasePlugin
     private TestDisplay display = null!;
     private StreamReader? observer, scanner, orbitObserver;
     private PropertyInfo? doorLinksBuilt, sainWorldComponent;
+    private NavigationProbe? navigationProbe;
     private JsonElement trialSpec;
     private int minimumSamples, samples, pathingInit;
+    private int? scannerEstimatedAgent;
     private long next, deadline, phaseDeadline, exitAfter;
     private bool selected, sawWorld, mapped, disposed, menu, scannerComplete, scannerAborted;
     private bool withOrbit, withSain, withMixer, botTrial, catalog, catalogSeen;
-    private bool orbitReady, orbitCatalogue, orbitDisposed, orbitFeed, pathingVerified;
+    private bool orbitReady, orbitCatalogue, orbitDisposed, orbitFeed, stackVerified, scannerSettled;
     private string? previous, lastScreen, trialResult;
 
     public override void Load()
@@ -70,6 +73,10 @@ public sealed class Driver : BasePlugin
             withOrbit = stack.GetProperty("orbit").GetBoolean();
             withSain = stack.GetProperty("sain").GetBoolean();
             withMixer = stack.GetProperty("mixer").GetBoolean();
+            var expected = new NavigationStack(stack.GetProperty("pathing").GetBoolean(),
+                stack.GetProperty("waypoints").GetBoolean(), stack.GetProperty("bundle").GetBoolean(),
+                withOrbit, withSain, withMixer);
+            string navigation = payload.GetProperty("navigation").GetString()!;
             botTrial = payload.TryGetProperty("botTrial", out var trial);
             if (botTrial) trialSpec = trial.Clone();
             string attempt = Path.GetDirectoryName(request)!;
@@ -91,14 +98,15 @@ public sealed class Driver : BasePlugin
                 || payload.GetProperty("mode").GetString() is not ("Scan" or "Walk" or "Populated")
                 || (Entry.Empty && Environment.GetEnvironmentVariable("ORBIT_NAV_SCAN_REQUEST") != request)
                 || !PrivatePath(scan, attempt) || timeout is < 120 or > 3600
-                || catalog != Entry.Empty || (withMixer && (!withOrbit || !withSain))
+                || catalog != Entry.Empty || !expected.Allows(navigation, Entry.Empty)
                 || (botTrial && (Entry.Empty || !withOrbit || withMixer || trial.ValueKind != JsonValueKind.Object
                     || payload.GetProperty("variant").GetString() != "Candidate"))
                 || minimumSamples is < 2 or > 1800 || !Entry.LocalMatchingInstalled())
                 throw new InvalidDataException("Rejected navigation raid request");
 
+            navigationProbe = new NavigationProbe(Path.Combine(attempt, "navigation.json"), run, Entry.MapId, navigation, expected);
             string directory = Path.Combine(BepInEx.Paths.BepInExRootPath, "RaidObserver");
-            string capture = Directory.GetFiles(directory, $"*-{Environment.ProcessId}.jsonl").Single();
+            string capture = NavigationStack.ObserverCapture(directory, Environment.ProcessId, file.LastWriteTimeUtc);
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(request)!, "observer.path"), capture);
             observer = OpenLog(capture);
             var displayOptions = Environment.GetEnvironmentVariable("SPT_RAID_DISPLAY")?.Split(' ');
@@ -147,6 +155,7 @@ public sealed class Driver : BasePlugin
     private void Finish(string reason)
     {
         phase = Phase.Done;
+        navigationProbe?.Finish();
         observer?.Dispose();
         scanner?.Dispose();
         orbitObserver?.Dispose();
@@ -180,10 +189,11 @@ public sealed class Driver : BasePlugin
             {
                 if (Entry.Empty) ReadScanner();
                 if (!mapped || samples < minimumSamples || Entry.Empty && !(scannerComplete || scannerAborted)) return;
-                if (!pathingVerified)
+                if (!stackVerified)
                 {
-                    if (pathingInit != 1 || doorLinksBuilt?.GetValue(null) is not true)
+                    if (navigationProbe!.Expected.Pathing && (pathingInit != 1 || doorLinksBuilt?.GetValue(null) is not true))
                         throw new InvalidOperationException("Pathing Fixes did not complete BotsController.Init in the raid");
+                    if (navigationProbe.Expected.Pathing) Record("pathing-fixes-init=verified");
                     if (withSain)
                     {
                         var component = sainWorldComponent?.GetValue(null);
@@ -192,12 +202,12 @@ public sealed class Driver : BasePlugin
                             throw new InvalidOperationException("SAIN did not activate in the current raid");
                         Record("sain-world=verified");
                     }
-                    pathingVerified = true;
-                    Record("pathing-fixes-init=verified");
+                    stackVerified = true;
                 }
                 if (!scannerAborted && (catalog && !catalogSeen || withOrbit && !(orbitReady && orbitCatalogue && orbitFeed)
                     || botTrial && trialResult == null)) return;
                 display.Check(Record);
+                navigationProbe!.Save(pathingInit == 1, Entry.Empty ? scannerSettled && scannerComplete : null, scannerEstimatedAgent);
                 phase = Phase.Results;
                 phaseDeadline = now + 120000;
                 previous = null;
@@ -325,6 +335,14 @@ public sealed class Driver : BasePlugin
             if (!MatchesRun(row)) throw new InvalidOperationException("Unexpected scanner record");
             if (kind == "expected" && row.TryGetProperty("source", out var source) && source.GetString() == "catalog")
                 catalogSeen = true;
+            if (kind == "mesh" && row.GetProperty("status").GetString() == "settled")
+            {
+                if (scannerSettled) throw new InvalidOperationException("Unexpected duplicate scanner mesh record");
+                if (row.GetProperty("agent_filtered").GetBoolean())
+                    throw new InvalidOperationException("Expected unfiltered scanner navigation queries");
+                scannerSettled = true;
+                scannerEstimatedAgent = row.GetProperty("agent_type").GetInt32();
+            }
             if (kind is not ("complete" or "abort")) continue;
             if (scannerComplete || scannerAborted)
                 throw new InvalidOperationException("Unexpected scanner terminal record");
@@ -385,19 +403,34 @@ public sealed class Driver : BasePlugin
     private void CheckStack()
     {
         var plugins = IL2CPPChainloader.Instance.Plugins;
-        foreach (var (id, expected) in new[] { (PathingFixesId, true), (ScannerId, Entry.Empty), (OrbitId, withOrbit),
-                     (OrbitObserverId, withOrbit), (SainId, withSain), (MixerId, withMixer) })
+        var probe = navigationProbe!;
+        probe.Plugins = plugins.Where(pair => pair.Value.Instance != null)
+            .Select(pair => new NavigationProbe.Plugin(pair.Key, pair.Value.Metadata.Version.ToString()))
+            .OrderBy(plugin => plugin.Id, StringComparer.Ordinal).ToArray();
+        if (!probe.Expected.AllowsPlugins(probe.Mode, probe.Plugins.Select(plugin => plugin.Id)))
+            throw new InvalidOperationException("Unexpected isolated client plugin set");
+        foreach (var (id, expected) in new[] { (PathingFixesId, probe.Expected.Pathing), (WaypointsId, probe.Expected.Waypoints),
+                     (BigBrainId, withSain), (ScannerId, Entry.Empty), (OrbitId, withOrbit), (OrbitObserverId, withOrbit),
+                     (SainId, withSain), (MixerId, withMixer) })
         {
             bool active = plugins.TryGetValue(id, out var plugin) && plugin.Instance != null;
             if (active != expected) throw new InvalidOperationException($"Unexpected plugin state for {id}");
         }
-        var pathing = plugins[PathingFixesId].Instance.GetType().Assembly.GetType("PathingFixes.PathingApi");
-        doorLinksBuilt = pathing?.GetProperty("DoorLinksBuilt");
+        if (probe.Plugins.Any(plugin => new[] { "QuestingBots", "LootingBots", "Fika" }.Any(name =>
+                plugin.Id.Contains(name, StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidOperationException("Unexpected incompatible client plugin");
         var init = AccessTools.Method(typeof(BotsController), nameof(BotsController.Init));
-        if (doorLinksBuilt == null || pathing?.GetEvent("DoorLinksReady") is not { } ready
-            || Harmony.GetPatchInfo(init)?.Postfixes.Any(patch => patch.owner == PathingFixesId) != true)
-            throw new InvalidOperationException("Pathing Fixes Init hook is missing");
-        ready.AddEventHandler(null, (Action)(() => pathingInit++));
+        var pathingAssembly = probe.Expected.Pathing ? plugins[PathingFixesId].Instance.GetType().Assembly : null;
+        if (pathingAssembly != null)
+        {
+            var pathing = pathingAssembly.GetType("PathingFixes.PathingApi");
+            doorLinksBuilt = pathing?.GetProperty("DoorLinksBuilt");
+            if (doorLinksBuilt == null || pathing?.GetEvent("DoorLinksReady") is not { } ready
+                || Harmony.GetPatchInfo(init)?.Postfixes.Any(patch => patch.owner == PathingFixesId) != true)
+                throw new InvalidOperationException("Pathing Fixes Init hook is missing");
+            ready.AddEventHandler(null, (Action)(() => pathingInit++));
+        }
+        probe.Attach(init, pathingAssembly, probe.Expected.Waypoints ? (BasePlugin)plugins[WaypointsId].Instance : null);
         if (withOrbit && !orbitReady) throw new InvalidOperationException("ORBIT observer did not initialize");
         if (withMixer)
         {

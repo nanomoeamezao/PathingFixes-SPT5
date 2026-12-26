@@ -59,6 +59,45 @@ class NavigationEvidence(unittest.TestCase):
         rows[4]["rescued"] = True
         self.assertRaises(ValueError, bot_trial, rows, "exit:Gate", "A")
 
+    def test_exit_trial_preserves_corners_and_replays_only_recorded_floor_adjustments(self):
+        rows = fixture("Candidate", "complete")
+        route = rows[3]
+        route.update(type="exit", state="RegularMode", target="exit:Gate", corners=[[0, 0, 0], [3, 0, 0], [6, 0, 0]])
+        rows[2].update(target=route["target"], state=route["state"])
+        floor = dict(route, seq=5, kind="walk_floor", point=[4.5, 0, 0], floor=[4.5, .7, 0])
+        del floor["state"]
+        rows.insert(4, floor)
+        rows.insert(5, dict(route, seq=6, kind="walk", status="arrived", teleported=False, removed=False,
+                            same_floor=True, interaction_range=True, start_inside=False, trigger_inside=True,
+                            intermediates=3, walked_distance=6.4, extraction_timeout=False, rescued=False))
+        rows[-1].update(seq=7, walks=1)
+        expected = [dict(x=x, y=y, z=0) for x, y in ((0, 0), (3, 0), (4.5, .7), (6, 0))]
+        self.assertEqual(bot_trial(rows, "exit:Gate", "A")["corners"], expected)
+        for bad in ([4.5, 2, 0], [4.5, .7, .5], [4.5, float("nan"), 0]):
+            floor["floor"] = bad
+            self.assertRaises(ValueError, bot_trial, rows, "exit:Gate", "A")
+        floor.update(point=[6, 0, 0], floor=[6, .7, 0])
+        self.assertRaises(ValueError, bot_trial, rows, "exit:Gate", "A")
+
+    def test_trial_can_replay_the_measured_walk_but_rejects_gaps_and_unrelated_footsteps(self):
+        rows = fixture("Candidate", "complete")
+        route = rows[3]
+        route.update(type="exit", state="RegularMode", target="exit:Gate", corners=[[0, 0, 0], [5, 0, 0]])
+        rows[2].update(target=route["target"], state=route["state"])
+        rows[4:4] = [
+            dict(route, seq=5, kind="walk_start", checkpoints=3, at=[0, 0, 0]),
+            dict(route, seq=6, kind="walk_point", checkpoint=0, at=[1.6, .5, 0]),
+            dict(route, seq=7, kind="walk_point", checkpoint=1, at=[3.2, .4, 0]),
+            dict(route, seq=8, kind="walk", status="arrived", teleported=False, removed=False, same_floor=True,
+                 interaction_range=True, start_inside=False, trigger_inside=True, intermediates=2, at=[4.9, 0, 0],
+                 walked_distance=5.1, extraction_timeout=False, rescued=False)]
+        rows[-1].update(seq=9, walks=1)
+        replay = bot_trial(rows, "exit:Gate", "A", measured=True)
+        self.assertEqual([list(p.values()) for p in replay["corners"]], [r["at"] for r in rows[4:8]])
+        for change in ({"checkpoint": 0}, {"origin": "B"}, {"at": [5, 8, 0]}, {"at": [3, float("nan"), 0]}):
+            bad = [*rows[:6], rows[6] | change, *rows[7:]]
+            self.assertRaises(ValueError, bot_trial, bad, "exit:Gate", "A", measured=True)
+
     def test_gameplay_requires_same_bot_and_matching_leave(self):
         meta = dict(run="a", map="Woods", world=1)
         bot = dict(id=1, role="pmcUSEC", members=2, ghost=False, gained=0, leader=True, pending=False,

@@ -5,6 +5,20 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 
+INACTIVE_EXITS = {"Hidden", "NotPresent", "AwaitsManualActivation", "AwaitingManualActivation", "Unavailable"}
+
+
+def sampled_endpoints(entry, target):
+    start, end = entry.get("start"), entry.get("end")
+    if not all(isinstance(point, list) and len(point) == 3 for point in (start, end)):
+        return None
+    floor_delta, door_side = entry.get("floor_delta"), entry.get("door_side_m")
+    values = (*start, *end, floor_delta)
+    if target["type"] == "door" or door_side is not None:
+        values += (door_side,)
+    return values if all(type(value) in (int, float) and math.isfinite(value) for value in values) else None
+
+
 def scored_walk(record: dict) -> bool:
     distance = record.get("walked_distance")
     inside = "start_inside" if record.get("direction") == "reverse" else "trigger_inside"
@@ -24,7 +38,7 @@ def confirmed_exit(record: dict) -> bool:
             and bool(record.get("target")) and record.get("target") == record.get("leave_target"))
 
 
-def evaluate(rows):
+def evaluate(rows, *, navigation=False):
     head = rows[0] if rows else {}
     keys = ("map", "mode", "variant", "run", "world", "build")
     result = {k: head.get(k) for k in keys}
@@ -64,6 +78,15 @@ def evaluate(rows):
             or any(r["target"] not in targets for r in by_kind["path"])):
         return result | dict(reason="inconsistent_counts")
     routes, observed = {}, {}
+    samples, mesh_exits, mesh_routes = {}, {}, {}
+    excluded_spawns = set()
+    if navigation:
+        for marker in by_kind["target"]:
+            key = marker["target"]
+            if (marker["type"] == "spawn" and marker.get("source") == "scene"
+                    and marker.get("active") != targets[key].get("active")):
+                excluded_spawns.add(key)
+        result["excluded_spawns"] = sorted(excluded_spawns)
     opened = None
     door_changes = Counter()
     for entry in rows:
@@ -73,6 +96,8 @@ def evaluate(rows):
         if entry["kind"] == "target":
             observed[entry["target"]] = entry
         if entry["kind"] != "path":
+            continue
+        if entry["target"] in excluded_spawns or entry["origin"] in excluded_spawns:
             continue
         target = observed[entry["target"]]
         if target["state"] != entry["state"]:
@@ -89,6 +114,20 @@ def evaluate(rows):
                tuple(round(v, 2) for v in coords), tuple(target.get("requirements") or []),
                tuple(target.get("eligible_entries") or []), target.get("active"), target.get("key_template"),
                target.get("operatable"), tuple(target.get("switches") or []), target.get("faction"))
+        status = entry["status"]
+        if navigation:
+            bounds = tuple(tuple(round(v, 2) for v in target.get(k) or ())
+                           for k in ("bounds_min", "bounds_max"))
+            key += (bounds,)
+            if target["type"] == "exit" and (target["state"] in INACTIVE_EXITS or target.get("active") is False):
+                status = "inactive"
+            elif status == "complete":
+                if target.get("active") is not True:
+                    status = "inactive"
+                elif entry.get("obstruction"):
+                    status = "blocked"
+                elif entry.get("target_reached_by_mesh") is not True or entry.get("nav_status") != "PathComplete":
+                    status = "invalid"
         operation = None
         if entry.get("after_door"):
             if not opened:
@@ -96,8 +135,21 @@ def evaluate(rows):
             operation = opened
             previous = routes.get((*key, None))
             if previous:
-                door_changes[f"{previous} -> {entry['status']}"] += 1
-        routes[(*key, operation)] = entry["status"]
+                door_changes[f"{previous} -> {status}"] += 1
+        route_key = (*key, operation)
+        if navigation:
+            reached = entry.get("target_reached_by_mesh") is True and entry.get("nav_status") == "PathComplete"
+            mesh_status = "inactive" if status == "inactive" else "complete" if reached else "incomplete"
+            if route_key in routes and (routes[route_key] != status or mesh_routes[route_key] != mesh_status):
+                return result | dict(reason="ambiguous_route_result")
+            mesh_routes[route_key] = mesh_status
+            sample = sampled_endpoints(entry, target)
+            samples[route_key] = sample if samples.get(route_key, sample) == sample else None
+            if target["type"] == "exit":
+                mesh_exits[route_key] = entry["status"]
+        routes[route_key] = status
+    if not routes:
+        return result | dict(reason="no_unambiguous_routes")
     uncovered = len(targets.keys() - {k[0] for k in routes})
     walks = by_kind["walk"]
     expected = by_kind["expected"]
@@ -112,6 +164,11 @@ def evaluate(rows):
                           state=target["state"], gaps=gaps,
                           forward=dict(Counter(v for k, v in routes.items() if k[0] == key and k[3] == "forward")),
                           verified_walks=sum(t["target"] == key and scored_walk(t) for t in walks)))
+        if navigation:
+            exits[-1]["mesh_forward"] = dict(Counter(v for k, v in mesh_exits.items() if k[0] == key and k[3] == "forward"))
+    if navigation:
+        result.update(scanner_inferred_agent=mesh.get("agent_type"), scanner_agent_filtered=mesh.get("agent_filtered"),
+                      samples=samples, mesh_routes=mesh_routes)
     return result | dict(valid=True, reason="complete", targets=len(targets), uncovered=uncovered,
                          input_issues=dict(Counter(row["reason"] for row in by_kind["input_issue"])),
                          anchors=dict(Counter(row["status"] for row in by_kind["origin"])),
@@ -138,21 +195,79 @@ def compare(reference, candidate):
     return dict(Counter(f"{before[k]} -> {after[k]}" for k in before.keys() & after.keys()))
 
 
-def bot_trial(rows, target, origin):
+def trial_points(corners, corrections):
+    if not 2 <= len(corners) + len(corrections) <= 128 or len(corners) < 2:
+        raise ValueError("Unsupported exit route length")
+    if any(len(p) != 3 or not all(math.isfinite(v) for v in p) for p in corners):
+        raise ValueError("Invalid exit route coordinates")
+    yield corners[0]
+    pending = iter(corrections)
+    adjustment = next(pending, None)
+    for start, end in zip(corners, corners[1:]):
+        steps = min(200, max(1, math.ceil(math.dist(start, end) / 1.8)))
+        for i in range(1, steps):
+            if adjustment is None:
+                break
+            point, floor = adjustment["point"], adjustment["floor"]
+            sample = [a + (b - a) * i / steps for a, b in zip(start, end)]
+            if not math.dist(sample, point) <= .002:
+                continue
+            if not (len(floor) == 3 and math.dist(point[::2], floor[::2]) <= .002
+                    and abs(floor[1] - point[1]) <= 1.25):
+                raise ValueError("Invalid walker floor adjustment")
+            yield [point[0], floor[1], point[2]]
+            adjustment = next(pending, None)
+        yield end
+    if adjustment is not None:
+        raise ValueError("Floor adjustment does not match an intermediate checkpoint")
+
+
+def measured_points(corners, steps, finish):
+    if (len(corners) < 2 or not 2 <= len(steps) <= 127 or steps[0]["kind"] != "walk_start"
+            or steps[0].get("checkpoints") != len(steps) or finish["intermediates"] != len(steps) - 1
+            or any(step.get("checkpoint") != i for i, step in enumerate(steps[1:]))):
+        raise ValueError("Missing or out-of-order walker checkpoints")
+    points = [step.get("at") for step in (*steps, finish)]
+    if any(not isinstance(p, list) or len(p) != 3 or not all(type(v) in (int, float) and math.isfinite(v)
+                                                            for v in p) for p in points):
+        raise ValueError("Invalid measured position")
+    distances = [math.dist(a, b) for a, b in zip(points, points[1:])]
+    if (math.dist(points[0], corners[0]) > .85 or math.dist(points[-1], corners[-1]) > .86
+            or not 4 <= sum(distances) <= min(450, finish["walked_distance"] + .01)
+            or not all(0 < distance <= 2.5 for distance in distances)):
+        raise ValueError("Measured route is discontinuous or does not match the walk")
+    return points
+
+
+def bot_trial(rows, target, origin, *, measured=False):
     result = evaluate(rows)
     if not result["valid"] or result["mode"] != "Walk" or result["variant"] != "Candidate":
         raise ValueError("A verified candidate walk is required")
     selected = None
+    corrections = []
+    steps = []
     for row in rows:
-        if (row.get("target"), row.get("origin"), row.get("direction"), row.get("state")) != (
-                target, origin, "forward", "RegularMode"):
+        if (row.get("target"), row.get("origin"), row.get("direction")) != (target, origin, "forward"):
             continue
         if row["kind"] == "path":
-            selected = row if row["status"] == "complete" and row["type"] == "exit" else None
-        if row["kind"] == "walk" and selected and scored_walk(row):
-            corners = [dict(zip("xyz", point, strict=True)) for point in selected["corners"]]
-            if not 2 <= len(corners) <= 128:
-                raise ValueError("Unsupported exit route length")
+            selected = row if (row["status"] == "complete" and row["type"] == "exit"
+                               and row["state"] == "RegularMode") else None
+            corrections = []
+            steps = []
+        elif row["kind"] == "walk_floor" and selected:
+            corrections.append(row)
+        elif row["kind"] == "walk_start" and selected:
+            steps = [row]
+        elif row["kind"] == "walk_point" and selected:
+            steps.append(row)
+        elif row["kind"] == "walk" and selected:
+            if row.get("state") != "RegularMode" or not scored_walk(row):
+                corrections = []
+                steps = []
+                continue
+            points = (measured_points(selected["corners"], steps, row) if measured
+                      else trial_points(selected["corners"], corrections))
+            corners = [dict(zip("xyz", point, strict=True)) for point in points]
             return dict(target=target, origin=origin, direction="forward", state="RegularMode", corners=corners)
     raise ValueError("No matching verified exit walk")
 
@@ -247,7 +362,7 @@ def gameplay(status, events):
                 rescues=counts["rescue"])
 
 
-def capture(path):
+def capture(path, *, navigation=False):
     status = {}
     try:
         record = path.with_name("status.json")
@@ -267,7 +382,7 @@ def capture(path):
                     summary = gameplay(status, (json.loads(line) for line in file))
             return status | dict(valid=True, reason="populated_capture", routes={}) | summary
         with path.open(encoding="utf-8-sig") as file:
-            result = evaluate([json.loads(line) for line in file])
+            result = evaluate([json.loads(line) for line in file], navigation=navigation)
         if status and any(status[k] != result.get(k) for k in ("run", "build", "map", "mode", "variant")):
             return status | dict(valid=False, reason="identity_mismatch", routes={})
         return status | result
@@ -303,21 +418,31 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Compare verified scan attempts with identical anchors and targets.")
     parser.add_argument("root", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--bot-trial", nargs=2, metavar=("TARGET", "ORIGIN"))
+    parser.add_argument("--measured", action="store_true", help="Export recorded player positions for a bot trial.")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--bot-trial", nargs=2, metavar=("TARGET", "ORIGIN"))
+    operation.add_argument("--navigation", action="store_true", help="Compare isolated navigation providers.")
     args = parser.parse_args()
+    if args.measured and not args.bot_trial:
+        parser.error("--measured requires --bot-trial")
     if args.bot_trial:
         path = args.root / "scan.jsonl"
         if not capture(path)["valid"] or not path.with_name("status.json").exists():
             parser.error("Select a completed runner attempt")
         with path.open(encoding="utf-8-sig") as file:
-            trial = bot_trial([json.loads(line) for line in file], *args.bot_trial)
+            trial = bot_trial([json.loads(line) for line in file], *args.bot_trial, measured=args.measured)
         text = json.dumps(trial, allow_nan=False)
         if args.output:
             args.output.write_text(text + "\n", encoding="utf-8")
         else:
             print(text)
         raise SystemExit(0)
-    report = summarize(args.root)
+    if args.navigation:
+        from navigation_report import summarize_navigation
+
+        report = summarize_navigation(args.root, capture)
+    else:
+        report = summarize(args.root)
     text = json.dumps(report, indent=2, allow_nan=False)
     if args.output:
         args.output.write_text(text + "\n", encoding="utf-8")

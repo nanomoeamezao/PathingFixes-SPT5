@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Fills/Manifest.cs" />
+    <Compile Include="../Scanner/RebuildWindow.cs" />
   </ItemGroup>
 </Project>

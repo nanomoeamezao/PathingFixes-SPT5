@@ -65,8 +65,39 @@ public sealed partial class Scan
                 yield return 0;
                 continue;
             }
+            if (requested.FirstEntry)
+            {
+                foreach (var step in WalkFirstEntry(matches[0])) yield return step;
+                continue;
+            }
             foreach (var step in WalkRoute(matches[0], requested.OpenDoor)) yield return step;
         }
+    }
+
+    private IEnumerable<int> WalkFirstEntry(Route route)
+    {
+        var volume = ActiveVolume(route.Target);
+        var origin = route.Origin with { Key = "approach:" + route.Origin.Key };
+        if (volume != null && route is { Direction: "forward", Status: "complete", PathLength: <= 450f,
+            Target: { Type: "exit", State: "RegularMode", Active: true, Requirements.Length: 0, Switches: null } }
+            && route.Corners.Length >= 2 && !Inside(volume, route.Corners[0]) && Inside(volume, route.Corners[^1]))
+        {
+            foreach (var point in WalkingWaypoints(route.Corners, spacing: .25f))
+            {
+                yield return 0;
+                if (!Inside(volume, point) || GroundAnchor(point) is not { } entry || !Inside(volume, entry)
+                    || Horizontal(point, entry) > .2f || Horizontal(entry, route.Corners[^1]) < .5f) continue;
+                foreach (var leg in Query(route.Target, origin, new Approach(entry, true, entry.y - point.y, true), false))
+                {
+                    yield return 0;
+                    if (leg is not { Status: "complete", Corners.Length: >= 2 } || !Inside(volume, leg.Corners[^1])) continue;
+                    RecordPath(leg);
+                    foreach (var step in WalkRoute(leg)) yield return step;
+                    yield break;
+                }
+            }
+        }
+        RecordWalk(route with { Origin = origin }, "no_supported_entry", false, 0, 0, false, false, null, false, player!.Position);
     }
 
     private IEnumerable<int> WalkExitApproach()
@@ -127,7 +158,7 @@ public sealed partial class Scan
             yield return 0;
         }
         var waypoints = new List<Vector3>();
-        foreach (var point in WalkingWaypoints(route.Corners))
+        foreach (var point in WalkingWaypoints(route.Corners, route))
         {
             waypoints.Add(point);
             if ((waypoints.Count & 15) == 0) yield return 0;
@@ -178,7 +209,7 @@ public sealed partial class Scan
         var progress = float.PositiveInfinity;
         var walkStarted = Environment.TickCount64;
         var lastProgress = walkStarted;
-        var deadline = walkStarted + 90000;
+        var deadline = walkStarted + (long)Math.Clamp((route.PathLength ?? 0f) * 750f, 90000f, 270000f);
         var lastFrameAt = walkStarted;
         int next = 0;
         desiredMove = Vector2.zero;
@@ -287,15 +318,28 @@ public sealed partial class Scan
         return null;
     }
 
-    private static IEnumerable<Vector3> WalkingWaypoints(Vector3[] corners)
+    private IEnumerable<Vector3> WalkingWaypoints(Vector3[] corners, Route? walk = null, float spacing = 1.8f)
     {
         for (var index = 1; index < corners.Length; index++)
         {
             var from = corners[index - 1];
             var end = corners[index];
-            var subdivisions = Math.Clamp((int)MathF.Ceiling(Vector3.Distance(from, end) / 1.8f), 1, 200);
+            var subdivisions = Math.Clamp((int)MathF.Ceiling(Vector3.Distance(from, end) / spacing), 1, 200);
             for (var step = 1; step <= subdivisions; step++)
-                yield return Vector3.Lerp(from, end, (float)step / subdivisions);
+            {
+                var point = Vector3.Lerp(from, end, (float)step / subdivisions);
+                if (walk != null && step < subdivisions
+                    && Physics.Raycast(point + Vector3.up * 1.25f, Vector3.down, out var floor, 2.5f,
+                        player!.MovementContext.GroundMask | standableExtraMask, QueryTriggerInteraction.Ignore)
+                    && floor.normal.y >= .7071f && Math.Abs(floor.point.y - point.y) > FloorTolerance * .5f
+                    && GroundAnchor(floor.point) is { } anchor && Horizontal(point, anchor) <= .2f)
+                {
+                    Write("walk_floor", new { target = walk.Target.Key, origin = walk.Origin.Key, walk.Direction,
+                        point = Point(point), floor = Point(floor.point) });
+                    point.y = floor.point.y;
+                }
+                yield return point;
+            }
         }
     }
 
