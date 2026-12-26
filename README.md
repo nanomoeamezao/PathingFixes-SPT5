@@ -6,7 +6,9 @@ OpenAI Codex prepared this [solo test build](TEST-BUILD.md) and its separate [na
 
 OpenAI Codex tested this branch with [the companion SPT 5 Waypoints build](https://github.com/nanomoeamezao/SPT-Waypoints/blob/navigation-comparison/SPT5/README.md) and DrakiaXYZ's original map bundles. Pathing Fixes reuses existing door links after Waypoints initializes. On maps with a fill it checks whether the game's default navigation surface was registered before initialization and detached during the Waypoints update. In that case it leaves the replacement in place and skips the competing fill. The standalone fill checks still apply when the original surface stays registered.
 
-See the [comparison and remaining limitations](https://github.com/nanomoeamezao/ORBIT-for-SPT-5/blob/navigation-comparison/NAVIGATION-COMPARISON.md) before choosing a setup. The [scanner, walker and local mesh preview](testing/README.md) are separate test tools.
+The [Customs follow-up](CUSTOMS-48982.md) tested a locally converted bundle on EFT 48982. The scanner found 15 newly clear routes and lost three. The report covers player walks, bot movement, Mazuto and rollback.
+
+See the [comparison and remaining limitations](https://github.com/nanomoeamezao/ORBIT-for-SPT-5/blob/main/NAVIGATION-COMPARISON.md) before choosing a setup. The [scanner, walker and local mesh preview](testing/README.md) are separate test tools.
 
 ## Build
 

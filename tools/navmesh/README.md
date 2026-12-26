@@ -25,7 +25,7 @@ Use `--origin` only with independent provenance for the candidate. The JSON must
 
 ## Customs on EFT 48982
 
-Customs uses `bigmap`. Its 989-tile stock surface uses agent 1479372276. The original Waypoints 1.9.0 bundle uses agent 0 and 3,396 tiles. The SPT 5 port cannot register that file on Customs.
+Customs uses `bigmap`. Its 989-tile stock surface uses agent 1479372276. The original Waypoints 1.9.0 bundle uses agent 0 and 3,396 tiles. The SPT 5 port cannot register that file on Customs. Read the [Customs trial results and limitations](../../CUSTOMS-48982.md) before choosing the conversion.
 
 ### Waypoints replacement
 
