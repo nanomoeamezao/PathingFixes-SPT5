@@ -602,8 +602,17 @@ namespace PathingFixes
                         {
                             try
                             {
-                                e.Door.Interact(new InteractionResult(EInteractionType.Open));
-                                Padlocks.Event(e, $"{b.Profile.Nickname} still at the shut door after 3 s: opened it for the bot");
+                                b.MovementContext.ResetCanUsePropState();
+                                var open = Door.Interact(b, EInteractionType.Open);
+                                if (open.Succeeded)
+                                {
+                                    b.ExecuteInteraction(e.Door, open.Value);
+                                    Padlocks.Event(e, $"{b.Profile.Nickname} still at the shut door after 3 s: requested open as the bot");
+                                }
+                                else
+                                {
+                                    Padlocks.Event(e, $"opening it for {b.Profile.Nickname} refused: {open.Error}");
+                                }
                             }
                             catch (System.Exception ex)
                             {
