@@ -154,6 +154,7 @@ def inspect_mesh(path, selector):
     path = Path(path).resolve()
     map_name = (selector.get("map") or "").casefold()
     surface = selector.get("surface")
+    is_scene = path.is_dir()
     result = {"path": str(path), "map": map_name, "surface": surface, "build": selector.get("build"),
               "issues": [], "groups": 0, "tiles": 0}
     issues = result["issues"]
@@ -161,23 +162,48 @@ def inspect_mesh(path, selector):
         issues.append("unknown_map")
     if not surface:
         issues.append("unknown_surface")
-    if not result["build"]:
-        issues.append("unknown_build")
     try:
         observation = selector.get("observation")
+        run = selector.get("run") if is_scene else None
+        if run is not None:
+            observation, build, stack = load_run(path, Path(run).resolve())
+            if result["build"] is not None and result["build"] != build:
+                issues.append("pinned_build_mismatch")
+            result.update(build=build, _observation=observation, _stack=stack)
+        origin = selector.get("origin")
+        if not is_scene and isinstance(origin, dict) and origin.get("build"):
+            if result["build"] is not None and result["build"] != origin["build"]:
+                issues.append("candidate_build_mismatch")
+            result["build"] = origin["build"]
+        if not result["build"]:
+            issues.append("unknown_build")
+        identity = {key: result[key] for key in ("map", "surface", "build")}
         live = observed_surface(observation, map_name, surface) if observation is not None else None
-        if path.is_dir():
+        if is_scene:
             if live is None or map_name not in SCENES:
                 raise ValueError("missing_scene_observation")
             obj, reference, inputs = scene_asset(path, map_name, surface, live["agent"])
             result.update(reference=reference, input_sha256=inputs)
+            if run is not None:
+                result["provenance"] = dict(identity, kind="scene", scene=reference["scene"], run=observation["run"])
         else:
-            result["sha256"] = digest(path)
+            payload = path.read_bytes()
+            result["sha256"] = sha256(payload).hexdigest()
             expected_hash = selector.get("sha256")
-            if expected_hash is not None and result["sha256"] != expected_hash.casefold():
+            if expected_hash is not None and (not isinstance(expected_hash, str) or result["sha256"] != expected_hash.casefold()):
                 issues.append("asset_hash_mismatch")
+            if origin is not None:
+                expected_scene = f"Assets/Content/Locations/{SCENES.get(map_name)}.unity"
+                if (not isinstance(origin, dict) or not isinstance(origin.get("map"), str)
+                        or origin["map"].casefold() != map_name or map_name not in SCENES
+                        or origin.get("scene") != expected_scene or not surface or origin.get("surface") != surface
+                        or not isinstance(origin.get("build"), str) or not origin["build"]
+                        or not isinstance(origin.get("sha256"), str) or origin["sha256"].casefold() != result["sha256"]):
+                    issues.append("candidate_provenance_mismatch")
+                else:
+                    result["provenance"] = dict(identity, kind="bundle", scene=origin["scene"], sha256=result["sha256"])
             name, path_id = selector.get("asset"), selector.get("path_id")
-            obj = one([obj for obj in UnityPy.load(str(path)).objects if obj.type.name == "NavMeshData"
+            obj = one([obj for obj in UnityPy.load(payload, path=str(path.parent)).objects if obj.type.name == "NavMeshData"
                        and (name is None or name == obj.peek_name())
                        and (path_id is None or path_id == obj.path_id)], "asset")
         data = obj.read_typetree()
@@ -195,7 +221,7 @@ def inspect_mesh(path, selector):
             if type(settings[key]) not in (int, float) or not math.isfinite(settings[key]):
                 issues.append(f"invalid_settings.{key}")
         debug = settings.get("debug")
-        if debug is not None and (not isinstance(debug, dict) or set(debug) != {"m_Flags"} or type(debug["m_Flags"]) is not int):
+        if "debug" in settings and (not isinstance(debug, dict) or set(debug) != {"m_Flags"} or type(debug["m_Flags"]) is not int):
             issues.append("invalid_settings.debug")
         if settings.get("agentTypeID") != result["agent"] or type(result["agent"]) is not int:
             issues.append("inconsistent_agent_metadata")
@@ -205,7 +231,7 @@ def inspect_mesh(path, selector):
         if live is not None:
             result["observed"] = {"run": observation["run"], "agent": live["agent"], "name": live["name"],
                                   "origin": vector(live["at"], "xyz"), "rotation": vector(live["rotation"], "xyzw")}
-            if path.is_dir() and any(result[key] != result["observed"][key] for key in ("agent", "origin", "rotation")):
+            if is_scene and any(result[key] != result["observed"][key] for key in ("agent", "origin", "rotation")):
                 issues.append("observed_scene_transform_or_agent_mismatch")
         groups = defaultdict(list)
         for record in data["m_NavMeshTiles"]:
@@ -227,6 +253,20 @@ def inspect_mesh(path, selector):
 def compare_meshes(stock, candidate):
     reasons = [f"{side}.{issue}" for side, mesh in (("stock", stock), ("candidate", candidate))
                for issue in mesh.get("issues", ["uninspected_mesh"])]
+    stock_provenance = stock.get("provenance", {})
+    candidate_provenance = candidate.get("provenance", {})
+    if (stock_provenance.get("kind") != "scene" or not stock.get("input_sha256") or not stock_provenance.get("run")
+            or not stock_provenance.get("scene")
+            or stock_provenance.get("scene") != stock.get("reference", {}).get("scene")
+            or stock_provenance.get("run") != stock.get("observed", {}).get("run")
+            or any(stock_provenance.get(key) != stock.get(key) for key in ("map", "surface", "build"))):
+        reasons.append("stock.unverified_provenance")
+    if (candidate_provenance.get("kind") != "bundle" or not candidate.get("sha256") or not candidate_provenance.get("scene")
+            or candidate_provenance.get("sha256") != candidate["sha256"]
+            or any(candidate_provenance.get(key) != candidate.get(key) for key in ("map", "surface", "build"))):
+        reasons.append("candidate.unverified_provenance")
+    elif stock_provenance.get("scene") and candidate_provenance["scene"] != stock_provenance["scene"]:
+        reasons.append("scene")
     for key in ("map", "build", "surface", "unity", "agent", "origin", "rotation", "bounds", "links", "heightmaps", "heightmeshes"):
         if key in stock and key in candidate and stock[key] != candidate[key]:
             reasons.append(key)
@@ -304,20 +344,20 @@ def main():
     parser.add_argument("--origin", type=Path, help="Recorded candidate provenance JSON with map, scene, surface, build and SHA-256 (sha256)")
     args = parser.parse_args()
     try:
-        observation, build, stack = load_run(args.game_data.resolve(), args.run.resolve())
-        selector = {"map": observation["map"], "surface": args.surface, "observation": observation, "build": build}
+        run = args.run.resolve()
+        selector = {"map": read_json(run / "navigation.json")["map"], "surface": args.surface, "run": run}
         stock = inspect_mesh(args.game_data, selector)
+        if "_observation" not in stock:
+            raise ValueError(stock.get("error") or "unverified_run_identity")
+        observation = stock["_observation"]
         result = {"stock": mesh_summary(stock), "survey": {key: observation[key] for key in
                   ("run", "navigation", "state", "meshState", "before", "settled", "pathing", "waypoints")}}
         if args.candidate is not None:
-            origin = read_json(args.origin) if args.origin else {}
-            candidate_selector = dict(selector, asset=args.asset, build=origin.get("build"), sha256=origin.get("sha256"))
+            origin = read_json(args.origin) if args.origin else None
+            candidate_selector = dict(selector, asset=args.asset, observation=observation, origin=origin)
             candidate = inspect_mesh(args.candidate, candidate_selector)
-            if args.origin and (origin.get("map", "").casefold() != stock["map"] or origin.get("surface") != stock["surface"]
-                                or origin.get("scene") != stock.get("reference", {}).get("scene") or not origin.get("sha256")):
-                candidate["issues"].append("candidate_provenance_mismatch")
             result.update(candidate=mesh_summary(candidate), comparison=compare_meshes(stock, candidate),
-                          staged_candidate=[row["file"] for row in stack
+                          staged_candidate=[row["file"] for row in stock["_stack"]
                                             if row["sha256"].casefold() == candidate.get("sha256")])
     except (OSError, KeyError, TypeError, ValueError) as error:
         parser.exit(2, f"Unable to verify inputs: {error}\n")

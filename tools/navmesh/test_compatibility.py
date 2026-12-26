@@ -1,6 +1,8 @@
+import json
 import struct
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -115,7 +117,7 @@ class CompatibilityTests(unittest.TestCase):
         adjacent = tile(1)
         stock = self.inspect(mesh(source, adjacent))
         same = compatibility.compare_meshes(stock, self.inspect(mesh(adjacent, source)))
-        self.assertTrue(same["eligible"])
+        self.assertEqual(same["differences"], {})
         different = compatibility.compare_meshes(stock, self.inspect(mesh(tile(0), adjacent)))
         self.assertIn("cross_tile_edges", different["reasons"])
         self.assertFalse(different["eligible"])
@@ -125,7 +127,22 @@ class CompatibilityTests(unittest.TestCase):
         candidate = self.inspect(mesh(tile(0)), map="Sandbox_high", build="other-build")
         result = compatibility.compare_meshes(stock, candidate)
         self.assertFalse(result["eligible"])
-        self.assertEqual(result["reasons"], ["map", "build"])
+        self.assertTrue({"map", "build"} <= set(result["reasons"]))
+
+    def test_equal_geometry_requires_verified_provenance(self):
+        stock = self.inspect(mesh(tile(0)))
+        candidate = self.inspect(mesh(tile(0)), sha256=sha256(b"fixture").hexdigest())
+        result = compatibility.compare_meshes(stock, candidate)
+        self.assertFalse(result["eligible"])
+        self.assertIn("stock.unverified_provenance", result["reasons"])
+        self.assertIn("candidate.unverified_provenance", result["reasons"])
+
+    def test_invalid_debug_settings(self):
+        for value in (None, {}, {"m_Flags": True}, {"m_Flags": 0, "unknown": 1}):
+            with self.subTest(value=value):
+                candidate = mesh(tile(0))
+                candidate["m_NavMeshBuildSettings"]["debug"] = value
+                self.assertIn("invalid_settings.debug", self.inspect(candidate)["issues"])
 
     def test_duplicate_live_surfaces_stay_ambiguous(self):
         surface = {"name": "NavMesh-Global", "agent": 7, "valid": True, "handle": 1, "dataId": 10}
@@ -143,7 +160,8 @@ class CompatibilityTests(unittest.TestCase):
                    "at": vector(0, 0, 0), "rotation": dict(vector(0, 0, 0), w=1)}
         observation = {"map": "Sandbox", "schema": 1, "world": 1, "surfaceEvidence": "registered-handles",
                        "stable": True, "complete": True, "initializations": 1, "conflicts": [], "problem": None,
-                       "agent": 7, "run": "fixture", "before": {"surfaces": [surface]}}
+                       "agent": 7, "run": "fixture", "before": {"surfaces": [surface]},
+                       "navigation": "Stock", "state": "stock", "expectedStack": {"pathing": False}}
         payload = bytearray(128)
         struct.pack_into("<i", payload, 36, 7)
         struct.pack_into("<fiq", payload, 108, 2.0, 1, 45)
@@ -153,7 +171,26 @@ class CompatibilityTests(unittest.TestCase):
                                              m_GameObject=SimpleNamespace(read=lambda: SimpleNamespace(m_Name="Global"))),
         )
         with tempfile.TemporaryDirectory() as work:
-            root = Path(work).resolve()
+            root = Path(work).resolve() / "EscapeFromTarkov_Data"
+            root.mkdir()
+            run = root.parent / "survey" / "1" / "fixture"
+            run.mkdir(parents=True)
+            stack = b"[]"
+            build = f"{compatibility.BUILD_PREFIX}-{sha256(stack).hexdigest().upper()}"
+            (run.parent.parent / "stack.json").write_bytes(stack + b"\n")
+            fixed_files = []
+            for file in compatibility.GAME_FILES:
+                (root.parent / file).write_bytes(b"fixture")
+                fixed_files.append({"file": file, "sha256": sha256(b"fixture").hexdigest()})
+            inputs_bytes = json.dumps({"fixed": {"files": fixed_files}}).encode()
+            (run.parent / "inputs.json").write_bytes(inputs_bytes + b"\n")
+            slot = {"navigation": "Stock", "build": build, "expectedStack": observation["expectedStack"],
+                    "navigationBundle": None, "waypointsConfig": None}
+            status = dict(slot, status="complete", run="fixture", map="Sandbox", navigationState="stock",
+                          inputs=sha256(inputs_bytes).hexdigest())
+            for file, value in ((run / "navigation.json", observation), (run.parent / "navigation.json", slot),
+                                (run / "status.json", status)):
+                file.write_text(json.dumps(value), encoding="utf-8")
             for name in ("globalgamemanagers", "globalgamemanagers.assets", "level1", "sharedassets1.assets"):
                 (root / name).write_bytes(b"fixture")
             manager = SimpleNamespace(type=SimpleNamespace(name="BuildSettings"), read_typetree=lambda: {
@@ -168,9 +205,21 @@ class CompatibilityTests(unittest.TestCase):
                       str(root / "level1"): SimpleNamespace(files={str(root / "level1"): scene}),
                       str(root / "sharedassets1.assets"): SimpleNamespace(file=SimpleNamespace(objects={44: asset, 45: asset}))}
             with patch.object(compatibility.UnityPy, "load", side_effect=lambda path, *_: inputs[path]):
-                result = compatibility.inspect_mesh(root, {"map": "Sandbox", "surface": target, "build": "test-build",
-                                                           "observation": observation})
+                result = compatibility.inspect_mesh(root, {"map": "Sandbox", "surface": target, "run": run})
+            (root.parent / "GameAssembly.dll").write_bytes(b"changed")
+            altered = compatibility.inspect_mesh(root, {"map": "Sandbox", "surface": target, "run": run})
+        self.assertIn("game_build_file_mismatch.GameAssembly.dll", altered["issues"])
         self.assertEqual(result["issues"], [])
         self.assertEqual(result["reference"], {"scene": "Assets/Content/Locations/Sandbox/Sandbox_AI.unity",
                                                "level": 1, "component": 12, "game_object": "Global",
                                                "file_id": 1, "path_id": 45})
+        origin = {"map": "Sandbox", "surface": target, "scene": result["reference"]["scene"],
+                  "build": result["build"], "sha256": sha256(b"fixture").hexdigest()}
+        qualified = self.inspect(mesh(tile(0)), origin=origin, build=None)
+        self.assertTrue(compatibility.compare_meshes(result, qualified)["eligible"])
+        relabeled = dict(qualified, surface="NavMesh-DepoNavmesh")
+        self.assertIn("candidate.unverified_provenance", compatibility.compare_meshes(result, relabeled)["reasons"])
+        for field in ("map", "scene", "surface", "build", "sha256"):
+            with self.subTest(field=field):
+                mismatched = self.inspect(mesh(tile(0)), origin=dict(origin, **{field: "wrong"}), build=None)
+                self.assertFalse(compatibility.compare_meshes(result, mismatched)["eligible"])
