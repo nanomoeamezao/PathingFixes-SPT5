@@ -89,6 +89,8 @@ def disabled_capture(attempt, filled):
             or not any(surface["agent"] == expected["agent"] for surface in active_surfaces(evidence["after"]["surfaces"]))):
         raise ValueError("unverified disabled navigation observation")
     inputs, inputs_hash = read_hashed(attempt.parent / "inputs.json")
+    if not isinstance(inputs, dict):
+        raise ValueError("disabled inputs must be a JSON object")
     artifacts, stack_hash = read_hashed(attempt.parents[1] / "stack.json")
     setup_request = read(attempt / "request.json")
     status = read(attempt / "status.json")

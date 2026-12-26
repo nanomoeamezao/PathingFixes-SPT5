@@ -169,6 +169,19 @@ class RouteCases(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "differ beyond"):
                         disabled_capture(attempt, filled)
 
+    def test_disabled_capture_rejects_non_object_inputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            filled = navigation_capture(control(root / "filled", "2", filled_evidence), read_capture)
+            attempt = control(root / "disabled", "3", disabled_evidence)
+            digest = write(attempt.parent / "inputs.json", [])
+            for name in ("request.json", "status.json"):
+                identity = attempt / name
+                write(identity, read(identity) | {"inputs": digest})
+
+            with self.assertRaisesRegex(ValueError, "disabled inputs must be a JSON object"):
+                disabled_capture(attempt, filled)
+
     def test_disabled_capture_rejects_diagnostic_markers_from_each_source(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
