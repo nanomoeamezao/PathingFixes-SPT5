@@ -116,6 +116,52 @@ For a separate gameplay check, keep the full stack and pass the bundle folder ex
 python -B testing/report.py testing/work/factory-bots --output testing/work/factory-bots.json
 ```
 
+## Replaying Interchange
+
+OpenAI Codex added the replay, timing and focused survey tools for EFT 48982. Use a disposable runtime prepared as above. Keep the saved surveys, application logs, profile and generated files local.
+
+[Route cases](route_cases.py) expects full Interchange Walk captures under a common work directory. Use the same explicit catalogue origin and walk list within a paired batch. The archive layout is as follows.
+
+| Batch | Required captures |
+|---|---|
+| `legs01`, `terrain02` | Independent Stock and Pathing comparisons with shared origins |
+| `cross02` | Stock and Pathing with the outdoor crossing and IDEA approach |
+| `nofill01` | Separate Pathing diagnostic with only the Interchange fill disabled, otherwise identical to `cross02` |
+
+Use the first repetition with one unambiguous attempt per provider. The disabled diagnostic must show the expected stock surface and a disabled fill. Keep it outside normal provider scoring. These archives are local inputs. A fresh archive can have different route counts or missing targets.
+
+```powershell
+python -B testing/route_cases.py testing/work > testing/work/routes.json
+python -B testing/focus.py testing/work > testing/work/focus.json
+& ./testing/run.ps1 -Map Interchange -Navigation Pathing -Variant Candidate -Mode Scan -Invisible -Batch focus01 -Focus testing/work/focus.json
+$attempt = (Get-ChildItem testing/work/focus01/Candidate/Scan/PathingFocus/Interchange/1/*/scan.jsonl).DirectoryName
+python -B testing/focus.py testing/work --attempt $attempt
+python -B testing/raid_timing.py $attempt
+```
+
+Check `issues` before using the replay. A focused list is a JSON array of unique objects with `target` and `origin` keys from the catalogue. Both directions run automatically. The selector includes the wider fill changes, repeated gains and nearby controls. Missing or differently sampled requests produce a nonzero replay status. The counts for the wider changes overlap the priority groups. A direct failure stays in the direct counts even if two independent forward searches succeed.
+
+Use `-Mode Walk -Walks <file>` with the same focus list to batch selected walks. Each request must name one of those exact pairs and its direction. Keep door operations and first-entry trials separate. For a partial spawn or door route the focused walker may use two verified forward legs, recorded as `clear_legs`. Reverse corners only suggest intermediate points. The active agent must complete both searches in travel order, including a join within 1 mm. The assembled path still needs the existing obstruction and hazard checks. Inspect the final walk record for continuous movement, floor and interaction range. Reaching an open door does not demonstrate an interaction.
+
+Focused runs retain normal discovery, late rechecks, world checks and cleanup. The driver can shorten menu waits when the observer, display, scanner, disposal events and saved profile confirm readiness. Each trial starts a fresh client. Use a new batch, omit `-Focus` and keep the same explicit walks for the full cold comparison. Pass `--full` to `focus.py` when scoring that attempt. An unanchored Scan can choose different origins.
+
+[Raid timing](raid_timing.py) accepts several attempt directories and optionally `--logs` for archived EFT log folders. Application dates default to local time. Supply `--application-offset=+02:00` for an archive recorded at UTC+2. The report uses wall time between markers and separates nested observations from additive phases. Missing or ambiguous evidence remains unresolved. The period between pooling and game start includes more than the deployment countdown.
+
+## Local Interchange trials
+
+Use the [writer](../tools/navmesh/README.md#verify-the-interchange-writer) only after confirming the original control with the same requests. Keep the SHA-256 printed at creation. Use a fresh batch for each trial, one client at a time. This example assumes the untouched round trip was generated in `testing/work/roundtrip` and its saved digest is in `$pin`.
+
+```powershell
+$recipe = "testing/work/roundtrip/candidate.json"
+& ./testing/run.ps1 -Map Interchange -Navigation Pathing -Variant Candidate -Mode Scan -Invisible -Batch replay01 -Focus testing/work/focus.json -CandidateManifest $recipe -CandidateHash $pin
+$attempt = (Get-ChildItem testing/work/replay01/Candidate/Scan/PathingTrialFocus/Interchange/1/*/scan.jsonl).DirectoryName
+python -B testing/focus.py testing/work --attempt $attempt --candidate $recipe --sha256 $pin
+```
+
+The runner checks the actual stock file and original fill, then stages only the two verified replacements in its disposable copy. The trial label and recipe hash bind the attempt to the registration evidence. A valid trial needs one original Road surface, the expected agent, a different registered fill handle, confirmation that the original data was emptied, stable links and clean restoration. A surface object can retain its original handle after its data is emptied.
+
+For the full cold trial, omit `-Focus`, use the original `-Mode Walk -Walks <file>` arguments and select the `PathingTrial` stack. Add `--full` when scoring. Generic reports and bot-trial exports exclude these experiments. Compare missing samples, activation and access separately. Controlled player movement cannot verify bot navigation, combat handoff or extraction.
+
 ## Inspecting missing floor
 
 [The approach survey and rebuild preview](Scanner/Rebuild.cs) run inside the game. A survey checks priority exits without a supported interior. It searches for a supported edge and samples the straight approach at half-metre intervals. The `approach_profile` row records floor breaks, slope, standing clearance, walls and known hazards. A blocked straight approach leaves alternate routes open for investigation.
