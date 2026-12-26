@@ -13,6 +13,7 @@ param(
     [ValidateRange(120,3600)][int]$TimeoutSeconds = 1200,
     [ValidateRange(2,1800)][int]$PopulatedSamples = 90,
     [string]$Walks,
+    [string]$Focus,
     [string]$BotTrial,
     [switch]$WithOrbit,
     [switch]$Invisible = $true,
@@ -357,6 +358,7 @@ function Invoke-PrivateRaid([string]$Attempt, [string]$MapId, [int]$Repeat, [str
         batch = $Batch; stack = $stackName; repeat = $Repeat; inputs = $InputsHash
         navigation = $Navigation; navigationBundle = $navigationBundle; waypointsConfig = $waypointsConfig
     }
+    if ($Focus) { $status.focus = $focusRequests }
     Set-JsonFile (Join-Path $Attempt 'status.json') $status
     $server = $client = $null
     try {
@@ -369,6 +371,7 @@ function Invoke-PrivateRaid([string]$Attempt, [string]$MapId, [int]$Repeat, [str
         }
         if ($WithOrbit) { $payload.feed = $feed }
         if ($null -ne $walkRequests) { $payload.walks = $walkRequests }
+        if ($Focus) { $payload.focus = $focusRequests }
         if ($RebuildTarget) { $payload.rebuild_target = $RebuildTarget }
         if ($null -ne $botTrialRequest) { $payload.botTrial = $botTrialRequest }
         if ((Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue) -or
@@ -437,11 +440,27 @@ function Invoke-PrivateRaid([string]$Attempt, [string]$MapId, [int]$Repeat, [str
         $client = $candidate
         $deadline = (Get-Date).AddSeconds($TimeoutSeconds + 30)
         $last = ''
+        $profileHash = $null
+        $settled = Join-Path $Attempt 'profile-settled'
         do {
             Confirm-RunRequested
             if (Test-Path -LiteralPath $trace) {
                 $current = Get-Content -LiteralPath $trace -Tail 1
                 if ($current -and $current -ne $last) { Write-Host $current; $last = $current }
+                if ($Focus -and $current -match ' Results menu-ready$' -and !(Test-Path -LiteralPath $settled)) {
+                    $saved = Get-SafeStageItem (Join-Path "$serverDir\user\profiles" $seeds[0].Name)
+                    $leave = @(Select-String -LiteralPath $trace -SimpleMatch ' Results leave samples=')
+                    if ($saved -and $leave.Count -eq 1 -and $saved.LastWriteTimeUtc -gt [DateTimeOffset]::Parse($leave[0].Line.Split(' ')[0]).UtcDateTime) {
+                        try {
+                            $digest = (Get-FileHash -LiteralPath $saved.FullName).Hash
+                            if ($digest -ceq $profileHash -and (Get-QuestSnapshot $saved.FullName) -ceq (Get-QuestSnapshot $seeds[0].FullName) -and
+                                (Get-FileHash -LiteralPath $saved.FullName).Hash -ceq $digest) {
+                                [IO.File]::WriteAllText($settled, $digest)
+                            }
+                            $profileHash = $digest
+                        } catch { $profileHash = $null }
+                    }
+                }
                 if ($current -match ' Done complete$') {
                     if (!$client.WaitForExit(30000) -or $client.ExitCode -ne 0) { throw 'Client quit failed or timed out' }
                     Copy-ObserverEvidence $Attempt
@@ -515,6 +534,28 @@ if ($Walks) {
 }
 
 $null = Get-SafeStageItem "$game\NavTest\locations.json"
+$focusRequests = $null
+if ($Focus) {
+    if ($Map -eq 'All' -or $Mode -eq 'Populated' -or $Navigation -eq 'Current' -or !$Invisible -or
+        $Variant -ne 'Candidate' -or $RebuildTarget -or ($Mode -eq 'Walk' -and !$walkRequests)) {
+        throw 'Focused queries need one invisible Candidate navigation survey or explicit walks'
+    }
+    $focusRequests = Get-Content -Raw -LiteralPath $Focus | ConvertFrom-Json -AsHashtable -NoEnumerate
+    if ($focusRequests -isnot [array] -or $focusRequests.Count -notin (1..128)) { throw 'Expected 1 to 128 focused pairs' }
+    $pairs = @{}
+    foreach ($pair in $focusRequests) {
+        if ($pair -isnot [System.Collections.IDictionary] -or $pair.Count -ne 2 -or
+            $pair.origin -isnot [string] -or $pair.origin -cnotmatch '^spawn:[^\s]+$' -or
+            $pair.target -isnot [string] -or $pair.target -cnotmatch '^(spawn|quest_trigger|container|door):.{1,256}$' -or
+            $pairs.ContainsKey(@($pair.origin,$pair.target) -join "`n")) { throw 'Invalid or duplicate focus pair' }
+        $pairs[(@($pair.origin,$pair.target) -join "`n")] = $true
+    }
+    foreach ($walk in $walkRequests) {
+        if ($walk.open_door -or $walk.first_entry -or !$pairs.ContainsKey(@($walk.origin,$walk.target) -join "`n")) {
+            throw 'Focused walks must match the selected pairs without interactions'
+        }
+    }
+}
 $maps = @(Get-Content -Raw -LiteralPath "$game\NavTest\locations.json" | ConvertFrom-Json)
 if ($Map -ne 'All') { $maps = @($maps | Where-Object { $_.map -eq $Map -or $_.directory -eq $Map }) }
 if ($ExcludeMap) {
@@ -550,6 +591,7 @@ if ($runtimeStack.sain -isnot [bool]) { throw 'Private runtime has no SAIN selec
 $stackName = if ($Navigation -ne 'Current') { $Navigation } elseif ($BotTrial) { 'OrbitBotTrial' } elseif ($ForceRat) { 'OrbitRat' } elseif ($WithOrbit) { 'Orbit' } else { 'PathingFixes' }
 if ($Navigation -eq 'Current' -and $WaypointsNavmesh) { $stackName += 'Bundle' }
 if ($RebuildTarget) { $stackName += 'Preview' }
+if ($Focus) { $stackName += 'Focus' }
 $workRoot = Join-Path $work "$Batch\$Variant\$Mode\$stackName"
 $null = Get-SafeStageItem $workRoot
 $null = Get-SafeStageItem (Join-Path $work 'batch.lock')
@@ -661,6 +703,7 @@ function Invoke-PrivateMap($Location) {
             populatedSamples = if ($Mode -eq 'Populated') { $PopulatedSamples } else { $null }
         }
         if ($RebuildTarget) { $inputs.rebuildTarget = $RebuildTarget }
+        if ($Focus) { $inputs.focus = $focusRequests }
         if ($ChanceExtracts -or $SoloPmcs) {
             $mapTarget = "SPT_Runtime\SPT_Data\database\locations\$($location.directory)\base.json"
             $mapFile = Get-OverridePath $game $mapTarget

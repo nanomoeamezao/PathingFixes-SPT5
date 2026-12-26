@@ -20,7 +20,7 @@ public sealed partial class Scan
     private readonly record struct Approach(Vector3 Position, bool AtTarget, float FloorDelta, bool Supported);
     private sealed record Route(Target Target, Origin Origin, string Direction, string Status, string? NavStatus,
         Vector3? Start, Vector3? End, Vector3[] Corners, float? DistanceShort, float? FloorDelta,
-        string? Obstruction, bool TargetReachedByMesh, float? PathLength);
+        string? Obstruction, bool TargetReachedByMesh, float? PathLength, bool AtTarget = false);
 
     private int ReadAgentType()
     {
@@ -47,6 +47,12 @@ public sealed partial class Scan
         origins.Add(new Origin(spawn.Key, spawn.Position, GroundAnchor(spawn.Position)));
         var markers = targets.Values.Where(t => t.Type == "spawn" && t.Key != spawn.Key && t.Active)
             .OrderBy(t => t.Key, StringComparer.Ordinal).ToArray();
+        foreach (var key in request.Focus?.Select(pair => pair.Origin).Distinct() ?? [])
+        {
+            if (markers.SingleOrDefault(t => t.Key == key) is { } marker) AddOrigin(marker);
+            else Write("input_issue", new { reason = "missing_focus_origin", origin = key });
+            yield return 0;
+        }
         foreach (var requested in request.Walks ?? [])
         {
             var matching = markers.Where(t => Match(t, requested.Origin)).Take(2).ToArray();
@@ -125,6 +131,7 @@ public sealed partial class Scan
         QueueDoorRechecks();
         foreach (var target in pending)
         {
+            if (request.Focus != null && !request.Focus.Any(pair => pair.Target == target.Key)) continue;
             var probes = new List<Approach>(4);
             var wrongFloor = false;
             if (target.Active && target.Interactive == null)
@@ -139,6 +146,7 @@ public sealed partial class Scan
                 foreach (var step in MeasureExitGap(target)) yield return step;
             foreach (var origin in origins)
             {
+                if (request.Focus != null && !request.Focus.Contains(new FocusPair(target.Key, origin.Key))) continue;
                 if (!target.Active || !origin.Ground.HasValue)
                 {
                     var status = !target.Active ? "inactive" : "origin_unavailable";
@@ -211,6 +219,8 @@ public sealed partial class Scan
                         if (best?.Status == "complete") break;
                     }
                     RecordPath(best!);
+                    if (request.Focus != null && best?.Status == "partial" && best.NavStatus == "PathPartial")
+                        foreach (var step in CheckForwardLegs(best)) yield return step;
                 }
             }
         }
@@ -368,7 +378,7 @@ public sealed partial class Scan
         }
         if (obstruction == null && status == "partial") obstruction = NearbyClosedDoor(end);
         yield return new Route(target, origin, direction, status, navStatus, from, to, corners, shortage,
-            approach.FloorDelta, obstruction, complete && approach.AtTarget, Length(corners));
+            approach.FloorDelta, obstruction, complete && approach.AtTarget, Length(corners), approach.AtTarget);
     }
 
     private IEnumerable<Obstruction?> PathObstructions(Vector3 from, Vector3[] corners, Target target)
@@ -432,7 +442,7 @@ public sealed partial class Scan
             start = route.Start.HasValue ? Point(route.Start.Value) : null,
             end = route.End.HasValue ? Point(route.End.Value) : null,
             last = route.Corners.Length > 0 ? Point(route.Corners[^1]) : null,
-            corners = route.Target.Type == "exit" || (request.Walks ?? []).Any(w => WalkMatches(w, route))
+            corners = request.Focus != null || route.Target.Type == "exit" || (request.Walks ?? []).Any(w => WalkMatches(w, route))
                 ? route.Corners.Select(Point).ToArray() : null,
             corner_count = route.Corners.Length });
         RememberDoorBlocker(route);

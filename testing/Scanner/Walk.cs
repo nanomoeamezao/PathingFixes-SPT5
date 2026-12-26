@@ -139,7 +139,7 @@ public sealed partial class Scan
         nativeMoveFrame = -1;
         teleports = hookMoveCalls = directMoveCalls = 0;
         if (route.Start is not { } start || route.End is not { } end || route.Corners.Length < 2
-            || route.Status is not ("complete" or "partial" or "approach_only")
+            || route.Status is not ("complete" or "partial" or "approach_only" or "clear_legs")
             || route.Direction == "reverse" && !route.TargetReachedByMesh || !GroundSupported(start))
         {
             RecordWalk(route, "unsafe_or_unavailable_route", false, 0, 0, false, false, null, false, local.Position);
@@ -246,7 +246,7 @@ public sealed partial class Scan
             {
                 if (next == waypoints.Count - 1)
                 {
-                    status = route.Status == "complete" ? "arrived" : "stopped_short";
+                    status = route.Status is "complete" or "clear_legs" ? "arrived" : "stopped_short";
                     break;
                 }
                 passed++;

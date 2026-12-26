@@ -35,7 +35,9 @@ public sealed partial class Scan : BasePlugin
     private Vector3 previousMeshPoint;
 
     private sealed record Request(string Run, string Map, string Mode, string Variant, int World,
-        string Output, string Profile, string Build, string? Feed, string? Catalog, WalkRequest[]? Walks, string? RebuildTarget);
+        string Output, string Profile, string Build, string? Feed, string? Catalog, WalkRequest[]? Walks, string? RebuildTarget,
+        FocusPair[]? Focus);
+    private sealed record FocusPair(string Target, string Origin);
     private sealed record WalkRequest(string Target, string Origin, string Direction, bool OpenDoor = false, bool FirstEntry = false);
 
     public override void Load()
@@ -55,6 +57,13 @@ public sealed partial class Scan : BasePlugin
                 || request.RebuildTarget != null && (request.Variant != "Candidate" || request.Mode != "Scan"
                     || request.Feed != null || RebuildWindow.For(request.Map, request.RebuildTarget, 0, 0) == null)
                 || (request.Walks?.Length ?? 0) > 16
+                || request.Focus is { } focus && (focus.Length is 0 or > 128 || request.Variant != "Candidate"
+                    || request.Feed != null || request.RebuildTarget != null || focus.Distinct().Count() != focus.Length
+                    || focus.Any(pair => pair == null || string.IsNullOrWhiteSpace(pair.Target)
+                        || pair.Origin?.StartsWith("spawn:", StringComparison.Ordinal) != true)
+                    || request.Mode == "Walk" && request.Walks is not { Length: > 0 }
+                    || request.Walks?.Any(w => w == null || w.OpenDoor || w.FirstEntry
+                        || !focus.Contains(new FocusPair(w.Target, w.Origin))) == true)
                 || request.Walks is { Length: > 0 } walks && walks.Any(w => w?.OpenDoor == true)
                     && (request.Mode != "Walk" || walks.Length != 1 || walks[0].Direction != "forward"
                         || walks[0].Target?.StartsWith("door:", StringComparison.Ordinal) != true)
@@ -67,7 +76,7 @@ public sealed partial class Scan : BasePlugin
                 { AutoFlush = true };
             active = this;
             Write("loaded", new { schema = 1, target_limit = TargetLimit, work_budget_ms = WorkBudgetMs,
-                frame_budget_ms = FrameBudgetMs });
+                frame_budget_ms = FrameBudgetMs, request.Focus });
             var harmony = new Harmony(Id);
             harmony.Patch(AccessTools.Method(typeof(GameWorld), nameof(GameWorld.DoWorldTick)),
                 postfix: new HarmonyMethod(typeof(Scan), nameof(WorldTick)));
@@ -288,6 +297,7 @@ public sealed partial class Scan : BasePlugin
             json.WriteString("build", request.Build);
             json.WriteNumber("seq", ++sequence);
             json.WriteNumber("frame", Time.frameCount);
+            if (kind is "walk_start" or "walk" or "world" or "complete") json.WriteString("utc", DateTime.UtcNow);
             foreach (var property in JsonSerializer.SerializeToElement(details, Json).EnumerateObject())
                 property.WriteTo(json);
             json.WriteEndObject();

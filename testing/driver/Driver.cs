@@ -43,6 +43,7 @@ public sealed class Driver : BasePlugin
     private int? scannerEstimatedAgent;
     private long next, deadline, phaseDeadline, exitAfter;
     private bool selected, sawWorld, mapped, disposed, menu, scannerComplete, scannerAborted;
+    private bool focused, cleanDisposal, cleanScan, initialMenu;
     private bool withOrbit, withSain, withMixer, botTrial, catalog, catalogSeen;
     private bool orbitReady, orbitCatalogue, orbitDisposed, orbitFeed, stackVerified, scannerSettled;
     private string? previous, lastScreen, trialResult;
@@ -91,6 +92,12 @@ public sealed class Driver : BasePlugin
             if (catalog && (!PrivatePath(catalogPath.GetString()!, attempt) || new FileInfo(catalogPath.GetString()!).Length == 0))
                 throw new InvalidDataException("Missing private map catalogue");
             Entry.Empty = payload.GetProperty("mode").GetString() is "Scan" or "Walk";
+            focused = payload.TryGetProperty("focus", out var pairs);
+            if (focused && (!Entry.Empty || !payload.GetProperty("invisible").GetBoolean()
+                || navigation == "Current" || payload.GetProperty("variant").GetString() != "Candidate"
+                || payload.GetProperty("stack").GetString() != navigation + "Focus"
+                || pairs.GetArrayLength() is 0 or > 128))
+                throw new InvalidDataException("Invalid screening request");
             int timeout = payload.GetProperty("timeoutSeconds").GetInt32();
             minimumSamples = Entry.Empty ? 2 : payload.GetProperty("populatedSamples").GetInt32();
             if (!Guid.TryParseExact(run, "N", out _) || string.IsNullOrEmpty(Entry.MapId)
@@ -236,16 +243,30 @@ public sealed class Driver : BasePlugin
                 phase = Phase.Entry;
                 phaseDeadline = now + 60000;
                 Record("menu");
-                next = now + 2000;
+                if (!focused || !initialMenu) next = now + 2000;
                 return;
+            }
+            if (focused && phase == Phase.Entry && previous == null)
+            {
+                if (!Entry.Ready() || !display.WindowReady(Record)) return;
+                display.Check(Record);
             }
             if (phase == Phase.Results)
             {
                 if (!disposed || withOrbit && !orbitDisposed) return;
                 if (menu && Entry.Ready())
                 {
-                    if (exitAfter == 0) exitAfter = now + 15000;
-                    if (now < exitAfter) return;
+                    if (exitAfter == 0)
+                    {
+                        exitAfter = now + 15000;
+                        Record("menu-ready");
+                    }
+                    if (now < exitAfter)
+                    {
+                        if (!focused || !cleanScan || !cleanDisposal || !scanner!.EndOfStream || !observer!.EndOfStream
+                            || !File.Exists(Path.Combine(Path.GetDirectoryName(trace)!, "profile-settled"))) return;
+                        Record("screening-ready");
+                    }
                     Record("quit-from-menu");
                     Finish(scannerAborted ? "scanner-abort" : botTrial && trialResult != "extracted" ? "bot-trial-failed" : "complete");
                     Application.Quit();
@@ -317,8 +338,13 @@ public sealed class Driver : BasePlugin
                 if (phase != Phase.Results || world != 1 || !data.GetProperty("disposed").GetBoolean())
                     throw new InvalidOperationException("World ended without disposal");
                 disposed = true;
+                cleanDisposal = focused && data.TryGetProperty("disposeHook", out var hook) && hook.GetBoolean()
+                    && data.TryGetProperty("disposeEvent", out var disposedEvent) && disposedEvent.GetBoolean()
+                    && data.TryGetProperty("eventCleared", out var cleared) && cleared.GetBoolean()
+                    && data.TryGetProperty("tracked", out var tracked) && tracked.GetInt32() == 0;
                 Record("disposed");
             }
+            if (kind == "menu" && phase == Phase.Menu && world == 0) initialMenu = true;
             if (kind == "menu" && disposed && world == 1) menu = true;
         }
     }
@@ -347,6 +373,11 @@ public sealed class Driver : BasePlugin
             if (scannerComplete || scannerAborted)
                 throw new InvalidOperationException("Unexpected scanner terminal record");
             scannerComplete = kind == "complete";
+            cleanScan = focused && scannerComplete && scannerSettled && catalogSeen
+                && row.TryGetProperty("truncated", out var truncated) && !truncated.GetBoolean()
+                && row.TryGetProperty("roster_ok", out var roster) && roster.GetBoolean()
+                && row.TryGetProperty("world_verified", out var verified) && verified.GetBoolean()
+                && row.TryGetProperty("settled", out var settled) && settled.GetBoolean();
             scannerAborted = kind == "abort";
             Record($"scan-{kind}");
         }

@@ -180,13 +180,17 @@ def invalid_observation(evidence, expected, navigation, identity, scanner):
     return None
 
 
-def navigation_capture(attempt, capture):
+def navigation_capture(attempt, capture, *, screening=False):
     slot = attempt.parent
     map_dir, stack_dir, mode_dir, variant_dir, batch_dir = attempt.parents[1:6]
     row = dict(run=attempt.name, map=map_dir.name, stack=stack_dir.name, navigation=stack_dir.name,
                mode=mode_dir.name, variant=variant_dir.name, batch=batch_dir.name, repeat=int(slot.name),
                valid=False, reason="malformed_or_missing_capture", navigation_state="unresolved", routes={})
     try:
+        if screening:
+            row["navigation"] = stack_dir.name.removesuffix("Focus")
+            if row["stack"] != row["navigation"] + "Focus" or row["navigation"] not in PROVIDERS:
+                return row | dict(reason="wrong_screening_stack")
         status = read(attempt / "status.json")
         if any(status[key] != row[key] for key in (*GROUP, "run", "stack", "navigation")):
             return row | dict(reason="attempt_identity_mismatch")
@@ -224,6 +228,20 @@ def navigation_capture(attempt, capture):
         inputs, digest = read_hashed(slot / "inputs.json")
         if digest != status["inputs"].casefold():
             return row | dict(reason="inputs_hash_mismatch")
+        if screening:
+            focus = inputs.get("focus")
+            if (not isinstance(focus, list) or not 1 <= len(focus) <= 128
+                    or any(record.get("focus") != focus for record in (status, request, scan))
+                    or any(set(pair) != {"target", "origin"} or not pair["origin"].startswith("spawn:")
+                           or not pair["target"] for pair in focus)):
+                return row | dict(reason="invalid_focus")
+            expected_pairs = {(pair["target"], pair["origin"], direction)
+                              for pair in focus for direction in ("forward", "reverse")}
+            observed = {(key[0], key[2], key[3]) for key in row["routes"] if not excluded(key)}
+            if len(expected_pairs) != 2 * len(focus) or observed != expected_pairs:
+                return row | dict(reason="unresolved_focus", missing=sorted(expected_pairs - observed))
+        elif any(record.get("focus") is not None for record in (inputs, status, request, scan)):
+            return row | dict(reason="screening_only")
         artifacts, digest = read_hashed(map_dir / "stack.json")
         base, _, suffix = status["build"].rpartition("-")
         if not base or digest != suffix.casefold():

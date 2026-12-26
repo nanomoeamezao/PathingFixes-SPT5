@@ -42,6 +42,8 @@ def evaluate(rows, *, navigation=False):
     head = rows[0] if rows else {}
     keys = ("map", "mode", "variant", "run", "world", "build")
     result = {k: head.get(k) for k in keys}
+    if head.get("focus") is not None:
+        result["focus"] = head["focus"]
     result.update(valid=False, reason="interrupted", routes={})
     if not rows or head.get("kind") == "unavailable":
         result["reason"] = head.get("reason", "interrupted")
