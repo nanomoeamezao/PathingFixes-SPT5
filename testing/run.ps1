@@ -14,6 +14,8 @@ param(
     [ValidateRange(2,1800)][int]$PopulatedSamples = 90,
     [string]$Walks,
     [string]$Focus,
+    [string]$CandidateManifest,
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$CandidateHash,
     [string]$BotTrial,
     [switch]$WithOrbit,
     [switch]$Invisible = $true,
@@ -326,7 +328,7 @@ function Set-PrivateStack($Bundle) {
         Set-Content -LiteralPath $mixerConfig -Value $config -Encoding utf8NoBOM
         $deploy[$mixerStageConfig] = @($mixerConfig)
     }
-    Set-NavigationStage $game $deploy $Bundle
+    Set-NavigationStage $game $deploy $Bundle -Trial $fillTrial
 }
 
 function Copy-ObserverEvidence([string]$Attempt) {
@@ -359,6 +361,7 @@ function Invoke-PrivateRaid([string]$Attempt, [string]$MapId, [int]$Repeat, [str
         navigation = $Navigation; navigationBundle = $navigationBundle; waypointsConfig = $waypointsConfig
     }
     if ($Focus) { $status.focus = $focusRequests }
+    if ($fillTrial) { $status.candidateManifest = $fillTrial.identity }
     Set-JsonFile (Join-Path $Attempt 'status.json') $status
     $server = $client = $null
     try {
@@ -372,6 +375,7 @@ function Invoke-PrivateRaid([string]$Attempt, [string]$MapId, [int]$Repeat, [str
         if ($WithOrbit) { $payload.feed = $feed }
         if ($null -ne $walkRequests) { $payload.walks = $walkRequests }
         if ($Focus) { $payload.focus = $focusRequests }
+        if ($fillTrial) { $payload.candidateManifest = $fillTrial.identity }
         if ($RebuildTarget) { $payload.rebuild_target = $RebuildTarget }
         if ($null -ne $botTrialRequest) { $payload.botTrial = $botTrialRequest }
         if ((Get-Process EscapeFromTarkov -ErrorAction SilentlyContinue) -or
@@ -487,6 +491,10 @@ function Invoke-PrivateRaid([string]$Attempt, [string]$MapId, [int]$Repeat, [str
                         throw 'Navigation observation did not confirm this world'
                     }
                     $status.navigationState = $observation.state
+                    if ($fillTrial -and ($observation.state -cne 'registered' -or
+                        $observation.candidateHash -cne $fillTrial.identity.sha256)) {
+                        throw 'Unverified trial registration'
+                    }
                     return $status
                 }
                 if ($current -match ' Done (scanner-abort|bot-trial-failed)$') { [void]$client.WaitForExit(30000) }
@@ -534,13 +542,40 @@ if ($Walks) {
 }
 
 $null = Get-SafeStageItem "$game\NavTest\locations.json"
+$fillTrial = $null
+if ($CandidateManifest -or $CandidateHash) {
+    if (!$CandidateManifest -or !$CandidateHash -or $Map -cne 'Interchange' -or $Variant -cne 'Candidate' -or
+        $Navigation -cne 'Pathing' -or $Mode -notin 'Scan','Walk' -or !$Invisible -or $RebuildTarget) {
+        throw 'A pinned trial needs an invisible Interchange Pathing Candidate survey'
+    }
+    $item = Get-SafeStageItem $CandidateManifest
+    if (!$item -or $item.PSIsContainer -or $item.Name -cne 'candidate.json' -or
+        !$item.FullName.StartsWith("$work\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Expected a private work recipe' }
+    $original = "$PSScriptRoot\..\bin\Release\fills"
+    $stock = "$game\EscapeFromTarkov_Data\sharedassets66.assets"
+    $null = Get-SafeStageItem $stock
+    foreach ($ext in 'bundle','json') {
+        $null = Get-SafeStageItem "$original\interchange-navmesh.$ext"
+        $null = Get-SafeStageItem "$($item.DirectoryName)\fills\interchange-navmesh.$ext"
+    }
+    $pin = $CandidateHash.ToUpperInvariant()
+    $checked = & python -B "$PSScriptRoot\candidate.py" $item.FullName $pin $stock $original
+    if ($LASTEXITCODE -or !$checked) { throw 'Invalid candidate inputs' }
+    $identity = $checked | ConvertFrom-Json -AsHashtable
+    if ($identity.sha256 -cne $pin) { throw 'Unexpected candidate identity' }
+    $fillTrial = @{ directory = $item.DirectoryName; identity = $identity }
+}
 $focusRequests = $null
 if ($Focus) {
-    if ($Map -eq 'All' -or $Mode -eq 'Populated' -or $Navigation -eq 'Current' -or !$Invisible -or
+    if ($Map -cne 'Interchange' -or $Mode -eq 'Populated' -or $Navigation -eq 'Current' -or !$Invisible -or
         $Variant -ne 'Candidate' -or $RebuildTarget -or ($Mode -eq 'Walk' -and !$walkRequests)) {
         throw 'Focused queries need one invisible Candidate navigation survey or explicit walks'
     }
-    $focusRequests = Get-Content -Raw -LiteralPath $Focus | ConvertFrom-Json -AsHashtable -NoEnumerate
+    Confirm-RunRequested
+    $verified = & python -B "$PSScriptRoot\focus.py" $work --check $Focus
+    if ($LASTEXITCODE -or !$verified) { throw 'Unverified Interchange control list' }
+    Confirm-RunRequested
+    $focusRequests = $verified | ConvertFrom-Json -AsHashtable -NoEnumerate
     if ($focusRequests -isnot [array] -or $focusRequests.Count -notin (1..128)) { throw 'Expected 1 to 128 focused pairs' }
     $pairs = @{}
     foreach ($pair in $focusRequests) {
@@ -591,6 +626,7 @@ if ($runtimeStack.sain -isnot [bool]) { throw 'Private runtime has no SAIN selec
 $stackName = if ($Navigation -ne 'Current') { $Navigation } elseif ($BotTrial) { 'OrbitBotTrial' } elseif ($ForceRat) { 'OrbitRat' } elseif ($WithOrbit) { 'Orbit' } else { 'PathingFixes' }
 if ($Navigation -eq 'Current' -and $WaypointsNavmesh) { $stackName += 'Bundle' }
 if ($RebuildTarget) { $stackName += 'Preview' }
+if ($fillTrial) { $stackName += 'Trial' }
 if ($Focus) { $stackName += 'Focus' }
 $workRoot = Join-Path $work "$Batch\$Variant\$Mode\$stackName"
 $null = Get-SafeStageItem $workRoot
@@ -704,6 +740,7 @@ function Invoke-PrivateMap($Location) {
         }
         if ($RebuildTarget) { $inputs.rebuildTarget = $RebuildTarget }
         if ($Focus) { $inputs.focus = $focusRequests }
+        if ($fillTrial) { $inputs.candidateManifest = $fillTrial.identity }
         if ($ChanceExtracts -or $SoloPmcs) {
             $mapTarget = "SPT_Runtime\SPT_Data\database\locations\$($location.directory)\base.json"
             $mapFile = Get-OverridePath $game $mapTarget

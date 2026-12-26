@@ -182,6 +182,25 @@ try {
     Assert-StageFailure { Get-WaypointsStageBundle 'factory4_day' $testNavmesh } 'hash mismatch'
     Assert-StageFailure { Get-WaypointsStageBundle 'Factory' $testNavmesh } 'No pinned Waypoints bundle alias'
 
+    $trialRoot = "$work\trial"
+    $trial = @{ directory = $trialRoot; identity = @{} }
+    $trialStage = @{ "$clientStageRoot\NavTest.PathingFixes" = @("$project\bin\Release\PathingFixes.dll", "$project\bin\Release\fills") }
+    foreach ($ext in 'bundle','json') {
+        $file = "$trialRoot\fills\interchange-navmesh.$ext"
+        New-FixtureFile $file "candidate $ext"
+        $key = if ($ext -eq 'bundle') { 'bundle' } else { 'manifest' }
+        $trial.identity[$key] = (Get-FileHash -LiteralPath $file).Hash
+        New-FixtureFile "$project\bin\Release\fills\interchange-navmesh.$ext" "original $ext"
+    }
+    Set-NavigationStage $game $trialStage -Trial $trial
+    foreach ($ext in 'bundle','json') {
+        Assert-Fixture ((Get-Content -Raw -LiteralPath "$client\NavTest.PathingFixes\fills\interchange-navmesh.$ext") -ceq "candidate $ext") 'Missing staged candidate'
+        Assert-Fixture ((Get-Content -Raw -LiteralPath "$project\bin\Release\fills\interchange-navmesh.$ext") -ceq "original $ext") 'Build input changed'
+    }
+    Restore-NavigationStage $game
+    New-FixtureFile "$trialRoot\fills\interchange-navmesh.bundle" 'tampered'
+    Assert-StageFailure { Set-NavigationStage $game $trialStage -Trial $trial } 'Mismatched Interchange trial'
+    Assert-Fixture (!(Test-Path -LiteralPath "$game\NavTest\stage-active")) 'Dirty trial stage'
     $deploy = [ordered]@{
         "$clientStageRoot\NavTest.PathingFixes" = @("$project\bin\Release\PathingFixes.dll")
         "$serverStageRoot\NavTest.Orbit" = @()

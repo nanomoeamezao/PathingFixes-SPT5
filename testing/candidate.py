@@ -65,7 +65,10 @@ if __name__ == "__main__":
     parser.add_argument("stock", type=Path)
     parser.add_argument("fills", type=Path)
     args = parser.parse_args()
-    if (digest(args.stock) != SOURCE["stock"]
-            or any(digest(args.fills / file) != SOURCE[key] for key, file in FILES.items())):
-        parser.error("Unexpected original game or fill input")
-    print(json.dumps(load_candidate(args.recipe, args.sha256)))
+    try:
+        if (digest(args.stock) != SOURCE["stock"]
+                or any(digest(args.fills / file) != SOURCE[key] for key, file in FILES.items())):
+            parser.error("Unexpected original game or fill input")
+        print(json.dumps(load_candidate(args.recipe, args.sha256)))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        parser.error(f"Cannot verify candidate: {error}")

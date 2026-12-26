@@ -261,7 +261,7 @@ function Restore-NavigationStage([string]$Runtime) {
     else { Remove-StageTree $root $done }
 }
 
-function Set-NavigationStage([string]$Runtime, [System.Collections.IDictionary]$Deploy, $Bundle = $null, [scriptblock]$BeforeMove) {
+function Set-NavigationStage([string]$Runtime, [System.Collections.IDictionary]$Deploy, $Bundle = $null, [scriptblock]$BeforeMove, $Trial) {
     $root = Join-Path $Runtime 'NavTest'
     $active = Join-Path $root 'stage-active'
     if (!(Get-SafeStageItem $root).PSIsContainer -or (Get-SafeStageItem $active) -or !$Deploy.Count) {
@@ -294,6 +294,17 @@ function Set-NavigationStage([string]$Runtime, [System.Collections.IDictionary]$
                 Copy-Item -LiteralPath $Bundle.source -Destination $navmesh.FullName
                 $copy = Join-Path $navmesh.FullName "$($Bundle.manifest.alias)-navmesh.bundle"
                 if ((Get-FileHash -LiteralPath $copy).Hash -cne $Bundle.manifest.sha256) { throw 'Mismatched staged Waypoints bundle' }
+            }
+            if ($Trial -and $target -eq "$clientStageRoot\NavTest.PathingFixes") {
+                foreach ($ext in 'bundle','json') {
+                    $relative = "fills\interchange-navmesh.$ext"
+                    $source = Get-SafeStageItem (Join-Path $Trial.directory $relative)
+                    $copy = Get-SafeStageItem (Join-Path $ready $relative)
+                    if (!$source -or $source.PSIsContainer -or !$copy -or $copy.PSIsContainer) { throw 'Missing trial or original fill' }
+                    Copy-Item -LiteralPath $source.FullName -Destination $copy.FullName -Force
+                    $key = if ($ext -eq 'bundle') { 'bundle' } else { 'manifest' }
+                    if ((Get-FileHash -LiteralPath $copy.FullName).Hash -cne $Trial.identity[$key]) { throw 'Mismatched Interchange trial' }
+                }
             }
             $entry.candidate = Get-StageFingerprint $ready
         }

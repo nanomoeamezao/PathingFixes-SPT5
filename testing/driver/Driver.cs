@@ -93,9 +93,16 @@ public sealed class Driver : BasePlugin
                 throw new InvalidDataException("Missing private map catalogue");
             Entry.Empty = payload.GetProperty("mode").GetString() is "Scan" or "Walk";
             focused = payload.TryGetProperty("focus", out var pairs);
+            bool fillTrial = payload.TryGetProperty("candidateManifest", out var recipe);
+            if (fillTrial && (!Entry.Empty || !payload.GetProperty("invisible").GetBoolean()
+                || Entry.MapId != "Interchange" || navigation != "Pathing"
+                || payload.GetProperty("variant").GetString() != "Candidate"
+                || payload.GetProperty("stack").GetString() != (focused ? "PathingTrialFocus" : "PathingTrial")
+                || recipe.GetProperty("sha256").GetString()?.Length != 64))
+                throw new InvalidDataException("Invalid Interchange trial");
             if (focused && (!Entry.Empty || !payload.GetProperty("invisible").GetBoolean()
                 || navigation == "Current" || payload.GetProperty("variant").GetString() != "Candidate"
-                || payload.GetProperty("stack").GetString() != navigation + "Focus"
+                || payload.GetProperty("stack").GetString() != navigation + (fillTrial ? "TrialFocus" : "Focus")
                 || pairs.GetArrayLength() is 0 or > 128))
                 throw new InvalidDataException("Invalid screening request");
             int timeout = payload.GetProperty("timeoutSeconds").GetInt32();
@@ -111,7 +118,8 @@ public sealed class Driver : BasePlugin
                 || minimumSamples is < 2 or > 1800 || !Entry.LocalMatchingInstalled())
                 throw new InvalidDataException("Rejected navigation raid request");
 
-            navigationProbe = new NavigationProbe(Path.Combine(attempt, "navigation.json"), run, Entry.MapId, navigation, expected);
+            navigationProbe = new NavigationProbe(Path.Combine(attempt, "navigation.json"), run, Entry.MapId, navigation,
+                expected, fillTrial ? recipe.GetProperty("sha256").GetString() : null);
             string directory = Path.Combine(BepInEx.Paths.BepInExRootPath, "RaidObserver");
             string capture = NavigationStack.ObserverCapture(directory, Environment.ProcessId, file.LastWriteTimeUtc);
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(request)!, "observer.path"), capture);

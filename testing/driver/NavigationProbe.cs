@@ -19,7 +19,8 @@ using Object = UnityEngine.Object;
 
 namespace RaidDriver;
 
-internal sealed class NavigationProbe(string output, string run, string map, string navigation, NavigationStack expected) : ILogListener
+internal sealed class NavigationProbe(string output, string run, string map, string navigation, NavigationStack expected,
+    string? candidateHash) : ILogListener
 {
     internal sealed record Plugin(string Id, string Version);
     private readonly record struct Point(float X, float Y, float Z);
@@ -196,6 +197,11 @@ internal sealed class NavigationProbe(string output, string run, string map, str
                 stable = after?.DoorLinks != null && after.DoorLinks == settled.DoorLinks
                     && after.Surfaces.SequenceEqual(settled.Surfaces);
                 CheckConflicts(pathing, waypoints, settled, conflicts);
+                if (candidateHash != null && (pathing is not { State: "registered", Agent: -334000983 }
+                    || before?.Surfaces is not [{ Valid: true, Agent: -334000983, Name: "NavMesh-Road" } road]
+                    || pathing.Handle == road.Handle || !before.Surfaces.SequenceEqual(settled.Surfaces)
+                    || settled.DuplicateLinks.Length != 0))
+                    conflicts.Add("unverified-interchange-trial");
             }
             catch (Exception error) { problem = error.GetType().Name; }
         }
@@ -214,7 +220,7 @@ internal sealed class NavigationProbe(string output, string run, string map, str
             : pathing.State == "registered" || waypoints.State == "registered" ? "replaced" : "stock";
 
         var observation = new { schema = 1, run, map, world = 1, navigation = Mode, expectedStack = Expected, plugins = Plugins,
-            state, meshState, surfaceEvidence, complete, initializations, agent, scannerSettled, scannerEstimatedAgent,
+            state, meshState, surfaceEvidence, candidateHash, complete, initializations, agent, scannerSettled, scannerEstimatedAgent,
             scannerAgentFiltered = scannerEstimatedAgent.HasValue ? (bool?)false : null,
             stable, before, after, settled, pathing, waypoints, conflicts, harmony, duplicateLinks = settled?.DuplicateLinks ?? [], problem };
         string json = JsonSerializer.Serialize(observation, Json);
