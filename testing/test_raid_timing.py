@@ -84,6 +84,19 @@ class RaidTiming(unittest.TestCase):
                 self.assertIsNone(result["nested_seconds"]["scanner_work"])
                 self.assertEqual(result["nested_seconds"]["walks"], [None])
 
+    def test_application_timing_stops_at_earliest_later_milestone(self):
+        cases = (("Results disposed", "01:02:18.500"), ("Results screen MainMenu", "01:02:25.500"),
+                 ("Results menu-ready", "01:02:26.500"), ("Results quit-from-menu", "01:02:41.500"))
+        for index, (marker, late) in enumerate(cases):
+            with self.subTest(marker=marker):
+                missing = ["Raid scan-complete", "Results leave", *(event for event, _ in cases[:index])]
+                driver = [line for line in DRIVER if not any(event in line for event in missing)]
+                application = [line.replace("01:01:35.200", late) for line in APPLICATION]
+                result = timings(driver, application, OBSERVER, application_zone=APPLICATION_ZONE)
+                self.assertIsNone(result["start_seconds"])
+                self.assertIsNone(result["phases_seconds"]["pooled_to_started"])
+                self.assertEqual(result["phases_seconds"]["pooling"], 40)
+
     def test_walk_timing_requires_matching_ordered_endpoints(self):
         mismatched = [row | dict(origin="b") if row["kind"] == "walk" else row for row in SCANNER]
         reversed_time = [row | dict(utc="2026-01-02T22:01:39Z") if row["kind"] == "walk" else row
@@ -116,6 +129,15 @@ class RaidTiming(unittest.TestCase):
             self.assertEqual(ambiguous["application_sessions"], 2)
             self.assertIsNone(ambiguous["start_seconds"])
             self.assertEqual(ambiguous["total_seconds"], 192)
+
+            partial = [line for line in DRIVER if "Raid scan-complete" not in line and "Results leave" not in line]
+            (attempt / "driver.log").write_text("\n".join(partial), encoding="utf-8")
+            (logs / "other" / "test application_000.log").write_text(
+                APPLICATION[-1].replace("01:01:35.200", "01:02:35.000"), encoding="utf-8")
+            bounded = json.loads(subprocess.check_output(command, text=True))[0]
+            self.assertEqual(bounded["application_sessions"], 1)
+            self.assertEqual(bounded["start_seconds"], 95.2)
+            self.assertEqual(bounded["phases_seconds"]["post_menu_wait"], 15)
 
 
 if __name__ == "__main__":

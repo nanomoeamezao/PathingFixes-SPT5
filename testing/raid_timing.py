@@ -8,11 +8,12 @@ import re
 
 APPLICATION_EVENTS = ("MatchingCompleted", "LocationLoaded", "GameCreated", "GamePooled", "GameStarted")
 APPLICATION_LINE = re.compile(r"^([^|]+)\|[^|]*\|[^|]*\|application\|(" + "|".join(APPLICATION_EVENTS) + "):")
-DRIVER_EVENTS = (
-    "Menu accepted", "Entry menu", "Entry play", "Entry raid-ready", "Raid scan-complete",
+STARTUP_END_MARKERS = (
+    "Raid scan-complete",
     "Results leave", "Results disposed", "Results screen MainMenu", "Results menu-ready",
     "Results quit-from-menu", "Done complete",
 )
+DRIVER_EVENTS = ("Menu accepted", "Entry menu", "Entry play", "Entry raid-ready", *STARTUP_END_MARKERS)
 
 
 def timestamp(value, *, local=False, zone=None):
@@ -64,7 +65,8 @@ def ordered_events(times, names):
 
 def start_window(driver):
     start = driver.get("Entry raid-ready") or driver.get("Entry play") or driver.get("Menu accepted")
-    end = driver.get("Raid scan-complete") or driver.get("Results leave") or driver.get("Done complete")
+    later = (driver.get(event) for event in STARTUP_END_MARKERS)
+    end = min((time for time in later if time is not None), default=None)
     return start, end
 
 
@@ -112,7 +114,7 @@ def timings(driver, application, observer, *, scanner=(), application_zone=None)
         *DRIVER_EVENTS[:6], return_event, "Results quit-from-menu", "Done complete",
     ))
     application = ordered_events(
-        unique_events(in_window(application_events(application, application_zone), *start_window(driver))),
+        unique_events(in_window(application_events(application, application_zone), *start_window(recorded))),
         APPLICATION_EVENTS,
     )
     observer = unique_events((row["kind"], timestamp(row.get("utc"))) for row in observer
