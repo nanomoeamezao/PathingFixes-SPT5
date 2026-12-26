@@ -46,6 +46,7 @@ namespace PathingFixes
             DoorLinksBuilt = false;
             try
             {
+                Fills.NavmeshFills.ObserveStock();
                 NavAgentType = LargestMesh()?.buildSettings.agentTypeID ?? 0;
             }
             catch

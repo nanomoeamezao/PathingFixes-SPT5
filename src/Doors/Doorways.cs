@@ -76,7 +76,7 @@ namespace PathingFixes.Doors
         internal static void Hook(Harmony harmony)
         {
             var init = PathingFixesPlugin.Require(AccessTools.Method(typeof(BotsController), nameof(BotsController.Init)), "BotsController.Init");
-            harmony.Patch(init, postfix: new HarmonyMethod(typeof(Doorways), nameof(OnBotsReady)));
+            harmony.Patch(init, postfix: new HarmonyMethod(typeof(Doorways), nameof(OnBotsReady)) { after = ["DoorLinkPatch"] });
         }
 
         public static void OnBotsReady(BotsController __instance)

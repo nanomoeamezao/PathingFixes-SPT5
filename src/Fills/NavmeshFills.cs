@@ -7,6 +7,7 @@ using BepInEx.Configuration;
 using Comfort.Common;
 using EFT;
 using HarmonyLib;
+using Unity.AI.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
 using Object = UnityEngine.Object;
@@ -55,7 +56,24 @@ namespace PathingFixes.Fills
         internal static void Hook(Harmony harmony)
         {
             var init = PathingFixesPlugin.Require(AccessTools.Method(typeof(BotsController), nameof(BotsController.Init)), "BotsController.Init");
-            harmony.Patch(init, prefix: new HarmonyMethod(typeof(NavmeshFills), nameof(BeforeBotsInit)));
+            harmony.Patch(init, prefix: new HarmonyMethod(typeof(NavmeshFills), nameof(BeforeBotsInit)) { after = ["WaypointPatch"] });
+        }
+
+        private static bool _defaultWasRegistered;
+
+        internal static void ObserveStock()
+        {
+            _defaultWasRegistered = false;
+            _defaultWasRegistered = HasDefaultSurface();
+        }
+
+        private static bool HasDefaultSurface()
+        {
+            foreach (var surface in NavMeshSurface.activeSurfaces)
+            {
+                if (surface != null && surface.agentTypeID == 0 && surface.navMeshDataInstance.valid) return true;
+            }
+            return false;
         }
 
         internal static bool IsOurs(NavMeshData data) => data != null && Ours.Contains(data.Pointer);
@@ -76,6 +94,12 @@ namespace PathingFixes.Fills
                 if (!_enabled.Value || !toggle.Value)
                 {
                     PathingFixesPlugin.Log.LogInfo($"Navmesh fill: off for '{map}' in the config, the game's navmesh is used");
+                    return;
+                }
+                if (_defaultWasRegistered && !HasDefaultSurface())
+                {
+                    agentType = 0;
+                    PathingFixesPlugin.Log.LogInfo($"Navmesh fill deferred: default surface already detached on '{map}'");
                     return;
                 }
                 string dir = Path.Combine(Path.GetDirectoryName(typeof(NavmeshFills).Assembly.Location) ?? "", "fills");
