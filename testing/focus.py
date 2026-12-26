@@ -79,6 +79,7 @@ def main():
     parser = argparse.ArgumentParser(description="Select Interchange controls or check a focused replay against the original fill.")
     parser.add_argument("work", type=Path)
     parser.add_argument("--attempt", type=Path)
+    parser.add_argument("--check", type=Path, help="Require the exact frozen request list before launching")
     parser.add_argument("--full", action="store_true", help="Check direct results from a full cold survey")
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--sha256")
@@ -86,6 +87,8 @@ def main():
     if bool(args.candidate) != bool(args.sha256) or args.candidate and not args.attempt:
         parser.error("Provide --attempt, --candidate and --sha256 together for a trial")
     pairs, filled, groups = controls(args.work)
+    if args.check and json.loads(args.check.read_text(encoding="utf-8-sig")) != pairs:
+        parser.error("Focused requests differ from the frozen Interchange controls")
     if args.attempt is None:
         print(json.dumps(pairs))
         return 0

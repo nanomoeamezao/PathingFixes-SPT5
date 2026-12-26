@@ -139,6 +139,7 @@ public sealed partial class Scan
         nativeMoveFrame = -1;
         teleports = hookMoveCalls = directMoveCalls = 0;
         if (route.Start is not { } start || route.End is not { } end || route.Corners.Length < 2
+            || request.Focus != null && route.Status is not ("complete" or "clear_legs")
             || route.Status is not ("complete" or "partial" or "approach_only" or "clear_legs")
             || route.Direction == "reverse" && !route.TargetReachedByMesh || !GroundSupported(start))
         {

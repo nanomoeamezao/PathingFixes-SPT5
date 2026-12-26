@@ -38,13 +38,17 @@ def confirmed_exit(record: dict) -> bool:
             and bool(record.get("target")) and record.get("target") == record.get("leave_target"))
 
 
-def evaluate(rows, *, navigation=False):
+def evaluate(rows, *, navigation=False, diagnostic=False):
     head = rows[0] if rows else {}
     keys = ("map", "mode", "variant", "run", "world", "build")
     result = {k: head.get(k) for k in keys}
     if head.get("focus") is not None:
         result["focus"] = head["focus"]
+    if head.get("stack") is not None:
+        result["scan_stack"] = head["stack"]
     result.update(valid=False, reason="interrupted", routes={})
+    if not diagnostic and (head.get("focus") is not None or (head.get("stack") or "").endswith(("Focus", "Trial"))):
+        return result | dict(reason="diagnostic_only")
     if not rows or head.get("kind") == "unavailable":
         result["reason"] = head.get("reason", "interrupted")
         return result
@@ -364,7 +368,7 @@ def gameplay(status, events):
                 rescues=counts["rescue"])
 
 
-def capture(path, *, navigation=False):
+def capture(path, *, navigation=False, diagnostic=False):
     status = {}
     try:
         record = path.with_name("status.json")
@@ -377,6 +381,13 @@ def capture(path, *, navigation=False):
             status["solo_pmcs"] = saved.get("soloPmcs")
             if saved["status"] != "complete":
                 return status | dict(valid=False, reason="runner_" + saved["status"], routes={})
+            if not diagnostic:
+                inputs = path.parent.parent / "inputs.json"
+                if (saved["stack"].endswith(("Focus", "Trial"))
+                        or any(source.get(field) is not None for source in
+                               (saved, json.loads(inputs.read_bytes()) if inputs.is_file() else {})
+                               for field in ("focus", "candidateManifest"))):
+                    return status | dict(valid=False, reason="diagnostic_only", routes={})
         if status.get("mode") == "Populated":
             summary = {}
             if status["stack"].startswith("Orbit"):
@@ -384,8 +395,9 @@ def capture(path, *, navigation=False):
                     summary = gameplay(status, (json.loads(line) for line in file))
             return status | dict(valid=True, reason="populated_capture", routes={}) | summary
         with path.open(encoding="utf-8-sig") as file:
-            result = evaluate([json.loads(line) for line in file], navigation=navigation)
-        if status and any(status[k] != result.get(k) for k in ("run", "build", "map", "mode", "variant")):
+            result = evaluate([json.loads(line) for line in file], navigation=navigation, diagnostic=diagnostic)
+        if status and (any(status[k] != result.get(k) for k in ("run", "build", "map", "mode", "variant"))
+                       or result.get("scan_stack", status["stack"]) != status["stack"]):
             return status | dict(valid=False, reason="identity_mismatch", routes={})
         return status | result
     except (ValueError, KeyError, TypeError, AttributeError, OSError):

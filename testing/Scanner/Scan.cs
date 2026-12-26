@@ -36,7 +36,7 @@ public sealed partial class Scan : BasePlugin
 
     private sealed record Request(string Run, string Map, string Mode, string Variant, int World,
         string Output, string Profile, string Build, string? Feed, string? Catalog, WalkRequest[]? Walks, string? RebuildTarget,
-        FocusPair[]? Focus);
+        FocusPair[]? Focus, string? Stack);
     private sealed record FocusPair(string Target, string Origin);
     private sealed record WalkRequest(string Target, string Origin, string Direction, bool OpenDoor = false, bool FirstEntry = false);
 
@@ -76,7 +76,7 @@ public sealed partial class Scan : BasePlugin
                 { AutoFlush = true };
             active = this;
             Write("loaded", new { schema = 1, target_limit = TargetLimit, work_budget_ms = WorkBudgetMs,
-                frame_budget_ms = FrameBudgetMs, request.Focus });
+                frame_budget_ms = FrameBudgetMs, request.Focus, request.Stack });
             var harmony = new Harmony(Id);
             harmony.Patch(AccessTools.Method(typeof(GameWorld), nameof(GameWorld.DoWorldTick)),
                 postfix: new HarmonyMethod(typeof(Scan), nameof(WorldTick)));

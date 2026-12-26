@@ -51,6 +51,7 @@ class FocusChecks(unittest.TestCase):
 
     def test_unlabelled_focus_cannot_score_as_full(self):
         self.assertFalse(navigation_capture(self.attempt, capture)["valid"])
+        self.assertFalse(capture(self.attempt / "scan.jsonl")["valid"])
 
     def test_screen_requires_matching_requests_and_both_directions(self):
         parent = self.attempt.parents[2]
@@ -69,6 +70,7 @@ class FocusChecks(unittest.TestCase):
             row["seq"] = i
         scan.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
         self.assertFalse(navigation_capture(dest, capture)["valid"])
+        self.assertFalse(capture(scan)["valid"])
         self.assertTrue(navigation_capture(dest, capture, screening=True)["valid"])
         rows[-2]["origin"] = "spawn:elsewhere"
         scan.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")

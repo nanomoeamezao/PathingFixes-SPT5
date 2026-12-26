@@ -76,6 +76,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_no_candidate_as_reference(self):
         path, identity = self.attempt()
+        self.assertFalse(capture(path / "scan.jsonl")["valid"])
         self.assertFalse(navigation_capture(path, capture)["valid"])
         self.assertTrue(navigation_capture(path, capture, candidate=identity)["valid"])
         self.assertFalse(navigation_capture(path, capture, candidate=dict(identity, sha256="F" * 64))["valid"])

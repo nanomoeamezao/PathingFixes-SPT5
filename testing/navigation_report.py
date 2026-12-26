@@ -198,7 +198,7 @@ def navigation_capture(attempt, capture, *, screening=False, candidate=None):
         status = read(attempt / "status.json")
         if any(status[key] != row[key] for key in (*GROUP, "run", "stack", "navigation")):
             return row | dict(reason="attempt_identity_mismatch")
-        scan = capture(attempt / "scan.jsonl", navigation=True)
+        scan = capture(attempt / "scan.jsonl", navigation=True, diagnostic=True)
         row.update(scan)
         row["valid"] = False
         navigation_file = attempt / "navigation.json"
