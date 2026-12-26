@@ -8,6 +8,9 @@ from navigation_report import read, read_hashed
 from report import capture, scored_walk
 
 
+DIAGNOSTIC_FIELDS = ("focus", "candidateManifest", "rebuildTarget", "rebuild_target")
+
+
 def request(key):
     return dict(key=key, target=key[0], origin=key[2], direction=key[3], state=key[4])
 
@@ -77,6 +80,8 @@ def disabled_capture(attempt, filled):
                     "navigation_bundle", "waypoints_config"))
             or row["quest_state_unchanged"] is not True
             or evidence["state"] != "fallback" or evidence["meshState"] != "stock"
+            or evidence["agent"] != expected["agent"] or row["scanner_inferred_agent"] != expected["agent"]
+            or filled["scanner_inferred_agent"] != expected["agent"]
             or evidence["pathing"] != expected or evidence["waypoints"]["state"] != "absent"
             or evidence["waypoints"]["valid"] is not False
             or evidence["surfaceEvidence"] != "registered-handles"
@@ -86,6 +91,14 @@ def disabled_capture(attempt, filled):
     inputs, inputs_hash = read_hashed(attempt.parent / "inputs.json")
     artifacts, stack_hash = read_hashed(attempt.parents[1] / "stack.json")
     setup_request = read(attempt / "request.json")
+    status = read(attempt / "status.json")
+    if any(record.get(key) is not None for record in (inputs, setup_request, status) for key in DIAGNOSTIC_FIELDS):
+        raise ValueError("disabled inputs belong to another diagnostic")
+    with (attempt / "scan.jsonl").open(encoding="utf-8-sig") as file:
+        for line in file:
+            record = json.loads(line)
+            if record["kind"] == "rebuild" or any(record.get(key) is not None for key in DIAGNOSTIC_FIELDS):
+                raise ValueError("disabled scan belongs to another diagnostic")
     before_fixed, after_fixed = filled["controls"]["fixed"], inputs["fixed"]
     before_settings = manifest(before_fixed["settings"])
     after_settings = manifest(after_fixed["settings"])
@@ -94,6 +107,7 @@ def disabled_capture(attempt, filled):
             or manifest(artifacts) != filled["stack_files"]
             or inputs != filled["controls"] | {"fixed": before_fixed | {"settings": after_fixed["settings"]}}
             or setup_request["invisible"] is not before_fixed["invisible"]
+            or any(inputs[key] != setup_request.get(key) for key in ("walks", "botTrial"))
             or (row["chance_extracts"], row["solo_pmcs"]) != (inputs.get("chanceExtracts"), inputs.get("soloPmcs"))
             or {key for key in before_settings.keys() | after_settings.keys()
                 if before_settings.get(key) != after_settings.get(key)} != {config}
@@ -113,14 +127,21 @@ def walk_evidence(attempt, row):
     fields = ("target", "origin", "direction")
     requests = read(attempt / "request.json").get("walks") or []
     walks = {tuple(item[key] for key in fields): [] for item in requests}
+    if len(walks) != len(requests):
+        raise ValueError("duplicate walk requests")
     with (attempt / "scan.jsonl").open(encoding="utf-8-sig") as file:
         for line in file:
             record = json.loads(line)
             if record["kind"] not in {"path", "walk", "walk_start", "walk_floor", "walk_point"}:
                 continue
             events = walks.get(tuple(record.get(key) for key in fields))
-            if events is not None:
-                events.append(record | {"verified": scored_walk(record)} if record["kind"] == "walk" else record)
+            if events is None:
+                continue
+            if record["kind"] == "walk":
+                if any(event["kind"] == "walk" for event in events):
+                    raise ValueError("duplicate walk results")
+                record["verified"] = scored_walk(record)
+            events.append(record)
     return [dict(comparison=attempt.parents[5].name, run=row["run"], request=item,
                  events=walks[tuple(item[key] for key in fields)]) for item in requests]
 
@@ -137,13 +158,21 @@ def replay(work):
             if role not in checked or not checked[role]["valid"]:
                 issues[f"{batch}/{role}"] = checked.get(role, {}).get("reason", "missing_or_ambiguous_attempt")
         if len(checked) == 2 and all(row["valid"] for row in checked.values()):
-            comparison = paired(checked["stock"], checked["filled"], False)
+            if checked["stock"]["repeat"] != checked["filled"]["repeat"]:
+                comparison = dict(comparable=False, reason="different_repeats")
+            else:
+                comparison = paired(checked["stock"], checked["filled"], False)
             if not comparison["comparable"]:
-                stock[batch] = filled[batch] = None
                 issues[batch] = comparison["reason"]
+                if comparison["reason"] != "no_matching_routes":
+                    stock[batch] = filled[batch] = None
         for role, controls in (("stock", stock), ("filled", filled)):
             if controls[batch] and controls[batch]["valid"]:
-                walks.extend(walk_evidence(attempts[role], controls[batch]))
+                try:
+                    walks.extend(walk_evidence(attempts[role], controls[batch]))
+                except (ValueError, KeyError, TypeError, OSError) as exc:
+                    controls[batch] = None
+                    issues[f"{batch}/{role}"] = str(exc)
     attempt = saved_attempt(work, "nofill01", "Pathing")
     if attempt and filled["cross02"] and filled["cross02"]["valid"]:
         try:
