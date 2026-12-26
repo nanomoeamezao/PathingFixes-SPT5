@@ -25,7 +25,7 @@ namespace PathingFixes
         // ORBIT's BepInDependency and the RaidTest probes name this GUID.
         public const string Guid = "com.fums.pathingfixes";
         public const string Name = "Fums-PathingFixes";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
 
         internal static new ManualLogSource Log;
 

@@ -1,5 +1,6 @@
 {
  "map": "shoreline",
+ "bundleSha256": "0E3786699510DE5851135F4F86A635FC6428DF162C0A1352AFE557A2E09512B7",
  "stockName": "NavMesh-Main_shoreline",
  "agentTypeID": 0,
  "boundsCenter": [

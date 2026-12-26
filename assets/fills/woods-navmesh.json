@@ -1,5 +1,6 @@
 {
  "map": "woods",
+ "bundleSha256": "0678CC41651990661261435F14231F68716475D6DF5F75B4F15C065F498AB864",
  "stockName": "NavMesh-Global",
  "agentTypeID": -1923039037,
  "boundsCenter": [

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <DebugType>none</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=/_/</PathMap>
+    <RaidToolsDir Condition="'$(RaidToolsDir)' == ''">$(MSBuildThisFileDirectory)../../../SPT-Raid-Tools</RaidToolsDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(RaidToolsDir)/driver/TestDisplay.cs" Link="TestDisplay.cs" />
+    <Loader Include="BepInEx.Core;BepInEx.Unity.IL2CPP;Il2CppInterop.Runtime;0Harmony" />
+    <Game Include="Assembly-CSharp;Assembly-CSharp-firstpass;BSG.GameSettings;Comfort;Comfort.Unity;CoreServices;Diz.Binding;Il2Cppmscorlib;Il2CppSystem;Il2CppSystem.Core;NetworkPackets;PlayerEnums;Sirenix.Serialization;UnityEngine.CoreModule;UnityEngine.UI;Unity.TextMeshPro" />
+    <Reference Include="@(Loader)" HintPath="$(SPTPath)/BepInEx/core/%(Identity).dll" Private="false" />
+    <Reference Include="@(Game)" HintPath="$(SPTPath)/BepInEx/interop/%(Identity).dll" Private="false" />
+  </ItemGroup>
+</Project>

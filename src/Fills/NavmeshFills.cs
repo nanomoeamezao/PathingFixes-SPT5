@@ -44,17 +44,6 @@ namespace PathingFixes.Fills
 
         internal static string LiveMap { get; private set; }
 
-        private sealed class Manifest
-        {
-            public string map { get; set; }
-            public string stockName { get; set; }
-            public int agentTypeID { get; set; }
-            public float[] boundsCenter { get; set; }
-            public float[] boundsExtent { get; set; }
-            public float[][] stockPoints { get; set; }
-            public float[][] fillPoints { get; set; }
-        }
-
         internal static void Bind(ConfigFile config)
         {
             _enabled = config.Bind("Navmesh fills", "Navmesh fills", true,
@@ -99,7 +88,7 @@ namespace PathingFixes.Fills
                 }
                 var clock = Stopwatch.StartNew();
                 var manifest = JsonSerializer.Deserialize<Manifest>(File.ReadAllText(manifestFile));
-                string why = Mismatch(stock, manifest);
+                string why = manifest?.Validate(map, file) ?? Mismatch(stock, manifest);
                 if (why != null)
                 {
                     PathingFixesPlugin.Log.LogWarning($"Navmesh fill: '{map}' kept on the game's navmesh: {why}");
@@ -180,11 +169,9 @@ namespace PathingFixes.Fills
             if (stock.name != m.stockName) return $"navmesh '{stock.name}', the fill was made for '{m.stockName}'";
             if (stock.buildSettings.agentTypeID != m.agentTypeID) return $"agent type {stock.buildSettings.agentTypeID}, the fill was made for {m.agentTypeID}";
             Bounds b = stock.sourceBounds;
-            if (m.boundsCenter?.Length != 3 || m.boundsExtent?.Length != 3) return "manifest has no bounds";
             if (Vector3.Distance(b.center, new Vector3(m.boundsCenter[0], m.boundsCenter[1], m.boundsCenter[2])) > 0.05f
                 || Vector3.Distance(b.extents, new Vector3(m.boundsExtent[0], m.boundsExtent[1], m.boundsExtent[2])) > 0.05f)
                 return $"navmesh bounds {b.center}/{b.extents} differ from the fill's";
-            if (m.stockPoints == null || m.stockPoints.Length == 0 || m.fillPoints == null || m.fillPoints.Length == 0) return "manifest has no check points";
             return null;
         }
 

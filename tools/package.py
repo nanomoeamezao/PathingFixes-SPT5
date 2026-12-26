@@ -2,7 +2,8 @@
 dist/PathingFixes-<version>.zip (the DLL, LICENSE, fills/ and rooms/; nothing else). The version comes from PathingFixes.csproj.
 
 usage: python tools/package.py [--build]     --build runs `dotnet build -c Release` first"""
-import os, re, shutil, subprocess, sys, zipfile
+import hashlib, os, re, shutil, subprocess, sys, zipfile
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 OUT = os.path.join(ROOT, "bin", "Release")
@@ -18,6 +19,8 @@ files = ["PathingFixes.dll"]
 for sub in ("fills", "rooms"):
     src = os.path.join(ROOT, "assets", sub)
     names = sorted(os.listdir(src))
+    if not names or any(not re.fullmatch(r"[a-z0-9_]+-(?:navmesh\.(?:json|bundle)|rooms\.json|room-\d+\.bundle)", n) for n in names):
+        sys.exit(f"Empty or unexpected asset list in {sub}")
     built = os.path.join(OUT, sub)
     missing = [n for n in names if not os.path.isfile(os.path.join(built, n))]
     if missing:
@@ -26,25 +29,38 @@ for sub in ("fills", "rooms"):
 if not os.path.isfile(os.path.join(OUT, "PathingFixes.dll")):
     sys.exit("PathingFixes.dll missing from the build output; build first")
 
-name = f"PathingFixes-{version}"
+name = f"PathingFixes-{version}-SPT5-48982"
 stage = os.path.join(ROOT, "dist", name)
 plugin = os.path.join(stage, "BepInEx", "plugins", "PathingFixes")
-shutil.rmtree(stage, ignore_errors=True)
+if Path(plugin).resolve() != Path(plugin).absolute():
+    sys.exit("Unexpected destination link")
 for f in files:
     dst = os.path.join(plugin, f)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(os.path.join(OUT, f), dst)
-shutil.copyfile(os.path.join(ROOT, "LICENSE"), os.path.join(plugin, "LICENSE"))
-files.append("LICENSE")
+for note in ("LICENSE", "TEST-BUILD.md"):
+    shutil.copyfile(os.path.join(ROOT, note), os.path.join(plugin, note))
+    files.append(note)
 
 zip_path = os.path.join(ROOT, "dist", name + ".zip")
-if os.path.exists(zip_path):
-    os.remove(zip_path)
-with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+temp = zip_path + ".tmp"
+with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for d in ("BepInEx/", "BepInEx/plugins/", "BepInEx/plugins/PathingFixes/",
               "BepInEx/plugins/PathingFixes/fills/", "BepInEx/plugins/PathingFixes/rooms/"):
         z.writestr(d, "")
     for f in files:
         z.write(os.path.join(plugin, f), "BepInEx/plugins/PathingFixes/" + f)
 
+with zipfile.ZipFile(temp) as z:
+    entries = [p for p in z.namelist() if not p.endswith("/")]
+    if entries != ["BepInEx/plugins/PathingFixes/" + f for f in files]:
+        sys.exit("Unexpected archive contents")
+    for f, entry in zip(files, entries, strict=True):
+        source = Path(ROOT if f in ("LICENSE", "TEST-BUILD.md") else OUT, f)
+        if z.read(entry) != source.read_bytes():
+            sys.exit(f"Archive mismatch in {entry}")
+os.replace(temp, zip_path)
+with open(zip_path, "rb") as stream:
+    digest = hashlib.file_digest(stream, "sha256").hexdigest().upper()
+Path(zip_path + ".sha256").write_text(f"{digest}  {os.path.basename(zip_path)}\n", encoding="ascii")
 print(f"{name}: {len(files)} files, zip {os.path.getsize(zip_path) / 1048576:.1f} MB")
