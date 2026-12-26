@@ -19,6 +19,11 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest().upper()
 
 
+def original_fill(files):
+    return all(files.get("bepinex/plugins/navtest.pathingfixes/fills/" + name) == SOURCE[k].casefold()
+               for k, name in FILES.items())
+
+
 def load_candidate(recipe, sha256):
     data = recipe.read_bytes()
     if hashlib.sha256(data).hexdigest().upper() != sha256:
@@ -60,15 +65,16 @@ def verified_trial(trial, evidence, stack, base):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Check a local Interchange recipe against the installed trial inputs")
-    parser.add_argument("recipe", type=Path)
-    parser.add_argument("sha256")
-    parser.add_argument("stock", type=Path)
     parser.add_argument("fills", type=Path)
+    parser.add_argument("--trial", nargs=3, metavar=("RECIPE", "SHA256", "STOCK"))
     args = parser.parse_args()
     try:
-        if (digest(args.stock) != SOURCE["stock"]
-                or any(digest(args.fills / file) != SOURCE[key] for key, file in FILES.items())):
+        if any(digest(args.fills / file) != SOURCE[key] for key, file in FILES.items()):
             parser.error("Unexpected original game or fill input")
-        print(json.dumps(load_candidate(args.recipe, args.sha256)))
+        if args.trial:
+            recipe, pin, stock = args.trial
+            if digest(Path(stock)) != SOURCE["stock"]:
+                parser.error("Unexpected original stock input")
+            print(json.dumps(load_candidate(Path(recipe), pin)))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.error(f"Cannot verify candidate: {error}")

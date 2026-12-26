@@ -559,7 +559,7 @@ if ($CandidateManifest -or $CandidateHash) {
         $null = Get-SafeStageItem "$($item.DirectoryName)\fills\interchange-navmesh.$ext"
     }
     $pin = $CandidateHash.ToUpperInvariant()
-    $checked = & python -B "$PSScriptRoot\candidate.py" $item.FullName $pin $stock $original
+    $checked = & python -B "$PSScriptRoot\candidate.py" $original --trial $item.FullName $pin $stock
     if ($LASTEXITCODE -or !$checked) { throw 'Invalid candidate inputs' }
     $identity = $checked | ConvertFrom-Json -AsHashtable
     if ($identity.sha256 -cne $pin) { throw 'Unexpected candidate identity' }
@@ -665,6 +665,10 @@ function Invoke-PrivateMap($Location) {
         Set-PrivateStack $bundle
         $plugins = @(Get-PrivateStageFiles $game)
         Assert-NavigationStage $plugins $expectedStack ($Mode -ne 'Populated') $navigationBundle
+        if (!$fillTrial -and $Navigation -in 'Pathing','Combined' -and $Location.map -eq 'Interchange') {
+            & python -B "$PSScriptRoot\candidate.py" "$game\$clientStageRoot\NavTest.PathingFixes\fills"
+            if ($LASTEXITCODE) { throw 'Unexpected Interchange fill in ordinary stage' }
+        }
         Set-WarpGraphics
 
         $stackJson = Get-StackJson $plugins

@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from itertools import combinations
 from pathlib import PurePosixPath
 
-from candidate import FILES, SOURCE, verified_trial
+from candidate import original_fill, verified_trial
 
 
 PROVIDERS = {
@@ -257,9 +257,7 @@ def navigation_capture(attempt, capture, *, screening=False, candidate=None):
             if request["invisible"] is not True or not verified_trial(candidate, evidence, stack_files, base):
                 return row | dict(reason="unverified_candidate")
         elif evidence.get("candidateHash") is not None or (
-                expected["pathing"] and row["map"].casefold() == "interchange"
-                and any(stack_files.get("bepinex/plugins/navtest.pathingfixes/fills/" + name)
-                        != SOURCE[k].casefold() for k, name in FILES.items())):
+                expected["pathing"] and row["map"].casefold() == "interchange" and not original_fill(stack_files)):
             return row | dict(reason="unexpected_experimental_fill")
         fixed = inputs["fixed"]
         controls = manifest(fixed["files"])

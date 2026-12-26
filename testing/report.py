@@ -47,7 +47,7 @@ def evaluate(rows, *, navigation=False, diagnostic=False):
     if head.get("stack") is not None:
         result["scan_stack"] = head["stack"]
     result.update(valid=False, reason="interrupted", routes={})
-    if not diagnostic and (head.get("focus") is not None or (head.get("stack") or "").endswith(("Focus", "Trial"))):
+    if not diagnostic and (head.get("focus") is not None or (head.get("stack") or "").endswith(("Focus", "PathingTrial"))):
         return result | dict(reason="diagnostic_only")
     if not rows or head.get("kind") == "unavailable":
         result["reason"] = head.get("reason", "interrupted")
@@ -383,11 +383,18 @@ def capture(path, *, navigation=False, diagnostic=False):
                 return status | dict(valid=False, reason="runner_" + saved["status"], routes={})
             if not diagnostic:
                 inputs = path.parent.parent / "inputs.json"
-                if (saved["stack"].endswith(("Focus", "Trial"))
+                if (saved["stack"].endswith(("Focus", "PathingTrial"))
                         or any(source.get(field) is not None for source in
                                (saved, json.loads(inputs.read_bytes()) if inputs.is_file() else {})
                                for field in ("focus", "candidateManifest"))):
                     return status | dict(valid=False, reason="diagnostic_only", routes={})
+                if saved["map"].casefold() == "interchange" and saved["stack"] in ("Pathing", "Combined"):
+                    from candidate import original_fill
+                    from navigation_report import manifest, read_hashed
+
+                    artifacts, checksum = read_hashed(path.parents[2] / "stack.json")
+                    if checksum != saved["build"].rpartition("-")[2].casefold() or not original_fill(manifest(artifacts)):
+                        return status | dict(valid=False, reason="unexpected_experimental_fill", routes={})
         if status.get("mode") == "Populated":
             summary = {}
             if status["stack"].startswith("Orbit"):

@@ -1,4 +1,5 @@
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -102,3 +103,16 @@ class CandidateTests(unittest.TestCase):
                                    map_id="Interchange", extra_artifacts=artifacts, scanner_agent=AGENT,
                                    observation=registered)
             self.assertFalse(navigation_capture(path, capture)["valid"])
+            self.assertFalse(capture(path / "scan.jsonl")["valid"])
+
+    def test_population_bot_trial_is_not_a_mesh_experiment(self):
+        write(self.root / "status.json", dict(stack="OrbitBotTrial", status="complete", mode="Populated",
+              batch="bots", repeat=1, inputs="123", run="pop", build="48982", map="Interchange", variant="Candidate"))
+        bot = dict(id=1, role="assault", members=1, layer="Patrol", ghost=False, combat=False, active=False)
+        events = [("ready", {}), ("bot", bot), ("bot_trial", {"status": "timeout"}), ("disposed", {})]
+        (self.root / "orbit.events.jsonl").write_text("".join(
+            json.dumps(dict(map="Interchange", run="pop", world=1, kind=kind, data=data)) + "\n"
+            for kind, data in events), encoding="utf-8")
+        result = capture(self.root / "scan.jsonl")
+        self.assertEqual(result["reason"], "populated_capture")
+        self.assertEqual(result["trial"], "timeout")
