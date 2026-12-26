@@ -120,7 +120,7 @@ python -B testing/report.py testing/work/factory-bots --output testing/work/fact
 
 OpenAI Codex added the replay, timing and focused survey tools for EFT 48982. Use a disposable runtime prepared as above. Keep the saved surveys, application logs, profile and generated files local.
 
-[Route cases](route_cases.py) expects full Interchange Walk captures under a common work directory. Use the same explicit catalogue origin and walk list within a paired batch. The archive layout is as follows.
+[Route cases](route_cases.py) expects full Interchange Walk captures under a common work directory. Exact replay requires the original local captures in the layout below. Those captures are private and do not ship with the checkout.
 
 | Batch | Required captures |
 |---|---|
@@ -128,7 +128,15 @@ OpenAI Codex added the replay, timing and focused survey tools for EFT 48982. Us
 | `cross02` | Stock and Pathing with the outdoor crossing and IDEA approach |
 | `nofill01` | Separate Pathing diagnostic with only the Interchange fill disabled, otherwise identical to `cross02` |
 
-Use the first repetition with one unambiguous attempt per provider. The disabled diagnostic must show the expected stock surface and a disabled fill. Keep it outside normal provider scoring. These archives are local inputs. A fresh archive can have different route counts or missing targets.
+From a fresh checkout, recapture these batches in `testing/work`. Use the same disposable seed, builds and settings for all runs. Copy the `walks` array from a local saved `request.json` when available. Otherwise, make an invisible Interchange Scan in a separate discovery batch and select local catalogue spawn origins and target keys from its `path` rows. Save `target`, `origin` and `direction` for each selected walk in a JSON array. Use the same walk file for both providers in each batch. Fresh captures can have different route counts or missing targets.
+
+For `legs01`, `terrain02` and `cross02`, run the command below once per provider in each fresh batch. Set `$batch` to the batch name, `$provider` to `Stock` or `Pathing` and `$walks` to the matching JSON file. Use the first repetition with one unambiguous attempt per provider.
+
+```powershell
+& ./testing/run.ps1 -Map Interchange -Navigation $provider -Variant Candidate -Mode Walk -Invisible -Batch $batch -Walks $walks
+```
+
+For `nofill01`, save the original `testing/runtime/BepInEx/config/com.fums.pathingfixes.cfg` bytes locally. In that disposable copy, set only `Interchange = false` under `[Navmesh fills]`. Run Pathing with the `cross02` walk file and the same controls in the fresh `nofill01` batch. Restore the saved settings bytes after the attempt, including after a failure. The capture must show the stock surface and a disabled fill. Keep it outside normal provider scoring and keep all captures and profile data private.
 
 ```powershell
 python -B testing/route_cases.py testing/work > testing/work/routes.json
@@ -149,18 +157,20 @@ Focused runs retain normal discovery, late rechecks, world checks and cleanup. T
 
 ## Local Interchange trials
 
-Use the [writer](../tools/navmesh/README.md#verify-the-interchange-writer) only after confirming the original control with the same requests. Keep the SHA-256 printed at creation. Use a fresh batch for each trial, one client at a time. This example assumes the untouched round trip was generated in `testing/work/roundtrip` and its saved digest is in `$pin`.
+Use the [writer](../tools/navmesh/README.md#verify-the-interchange-writer) after confirming the original control with the same requests. Keep the SHA-256 printed at creation. Use separate fresh batches for the original Pathing control and the trial, one client at a time. This example assumes the untouched round trip was generated in `testing/work/roundtrip` and its saved digest is in `$pin`.
 
 ```powershell
 $recipe = "testing/work/roundtrip/candidate.json"
+& ./testing/run.ps1 -Map Interchange -Navigation Pathing -Variant Candidate -Mode Scan -Invisible -Batch replay-control01 -Focus testing/work/focus.json
+$baseline = (Get-ChildItem testing/work/replay-control01/Candidate/Scan/PathingFocus/Interchange/1/*/scan.jsonl).DirectoryName
 & ./testing/run.ps1 -Map Interchange -Navigation Pathing -Variant Candidate -Mode Scan -Invisible -Batch replay01 -Focus testing/work/focus.json -CandidateManifest $recipe -CandidateHash $pin
 $attempt = (Get-ChildItem testing/work/replay01/Candidate/Scan/PathingTrialFocus/Interchange/1/*/scan.jsonl).DirectoryName
-python -B testing/focus.py testing/work --attempt $attempt --candidate $recipe --sha256 $pin
+python -B testing/focus.py testing/work --attempt $attempt --baseline $baseline --candidate $recipe --sha256 $pin
 ```
 
 The runner checks the actual stock file and original fill, then stages only the two verified replacements in its disposable copy. The trial label and recipe hash bind the attempt to the registration evidence. A valid trial needs one original Road surface, the expected agent, a different registered fill handle, confirmation that the original data was emptied, stable links and clean restoration. A surface object can retain its original handle after its data is emptied.
 
-For the full cold trial, omit `-Focus`, use the original `-Mode Walk -Walks <file>` arguments and select the `PathingTrial` stack. Add `--full` when scoring. Generic reports and bot-trial exports exclude these experiments. Compare missing samples, activation and access separately. Controlled player movement cannot verify bot navigation, combat handoff or extraction.
+For the full cold trial, omit `-Focus` in both runs and use `-Mode Walk -Walks <file>` with the same explicit walk file. Select the original attempt in the `Pathing` stack for `--baseline` and the candidate attempt in `PathingTrial` for `--attempt`. Add `--full` to the scoring command above. Both modes require matching controls and allow the two pinned replacement files. Missing or changed baseline samples keep the corresponding archived route cases unresolved. Generic reports and bot-trial exports exclude these experiments. Compare missing samples, activation and access separately. Controlled player movement cannot verify bot navigation, combat handoff or extraction.
 
 ## Inspecting missing floor
 

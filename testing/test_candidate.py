@@ -2,12 +2,19 @@ import hashlib
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from candidate import AGENT, EXPECTED, SOURCE, load_candidate
+from focus import main
 from navigation_report import navigation_capture, read
 from report import capture
 from test_navigation_report import capture_fixture, write
+
+
+SAMPLE = dict(start=[0, 0, 0], end=[10, 0, 0], floor_delta=0)
 
 
 def digest(path):
@@ -60,7 +67,7 @@ class CandidateTests(unittest.TestCase):
         prefix = "BepInEx/plugins/NavTest.PathingFixes/fills/interchange-navmesh."
         files = [dict(file=prefix + "bundle", sha256=self.output["bundle"]),
                  dict(file=prefix + "json", sha256=self.output["manifest"])]
-        old = capture_fixture(self.root / "test", "Pathing", [("point", "complete", {}, {})],
+        old = capture_fixture(self.root / "test", "Pathing", [("point", "complete", {}, SAMPLE)],
                               map_id="Interchange", extra_artifacts=files, scanner_agent=AGENT, observation=registered,
                               change=lambda d: d.update(candidateManifest=identity))
         self.assertFalse(navigation_capture(old, capture)["valid"])
@@ -74,6 +81,40 @@ class CandidateTests(unittest.TestCase):
             path = attempt / name
             write(path, dict(read(path), stack=new.name, candidateManifest=identity))
         return attempt, identity
+
+    def test_scoring_requires_matched_controls_and_samples(self):
+        trial, identity = self.attempt()
+        archival = navigation_capture(trial, capture, candidate=identity)
+        key, = archival["routes"]
+        argv = ["focus.py", str(self.root), "--full", "--attempt", str(trial),
+                "--candidate", str(self.recipe), "--sha256", self.pin]
+
+        def replay(baseline=None):
+            args = argv if baseline is None else argv + ["--baseline", str(baseline)]
+            stdout, stderr = StringIO(), StringIO()
+            with (patch("sys.argv", args), patch("focus.controls", return_value=([], archival, {"recoveries": [key]})),
+                  redirect_stdout(stdout), redirect_stderr(stderr)):
+                try:
+                    code = main()
+                except SystemExit as error:
+                    return error.code, stderr.getvalue()
+            return code, json.loads(stdout.getvalue())["recoveries"]
+
+        def baseline(batch, sample=SAMPLE, change=None):
+            path = capture_fixture(self.root / batch, "Pathing", [("point", "partial", {}, sample)],
+                                   map_id="Interchange", scanner_agent=AGENT, observation=registered, change=change)
+            self.assertTrue(navigation_capture(path, capture)["valid"])
+            return path
+
+        self.assertIn("--baseline", replay()[1])
+        self.assertEqual(replay(baseline("matched")), (0, dict(exact={"complete": 1}, different_samples=[], unmatched=[])))
+        mismatch = baseline("different-settings", change=lambda data: data["fixed"]["settings"][0].update(sha256="F" * 64))
+        self.assertEqual(replay(mismatch)[0], 2)
+        self.assertIn("different trial controls", replay(mismatch)[1])
+        code, result = replay(baseline("changed-sample", SAMPLE | {"end": [10, .05, 0]}))
+        self.assertEqual(code, 1)
+        self.assertEqual(result["exact"], {})
+        self.assertEqual(len(result["different_samples"]), 1)
 
     def test_no_candidate_as_reference(self):
         path, identity = self.attempt()
