@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from candidate import FILES, SOURCE
+
 from test_report import fixture
 
 
@@ -55,6 +57,9 @@ def capture_fixture(root, navigation, paths, *, map_id="Shoreline", change=None,
     if pathing:
         plugins.add("com.fums.pathingfixes")
         artifacts.append(item("BepInEx/plugins/NavTest.PathingFixes/PathingFixes.dll", "2"))
+        if map_id == "Interchange" and not extra_artifacts:
+            artifacts.extend(dict(file="BepInEx/plugins/NavTest.PathingFixes/fills/" + name, sha256=SOURCE[k])
+                             for k, name in FILES.items())
     if waypoints:
         plugins.add("xyz.drakia.waypoints")
         artifacts.append(item("BepInEx/plugins/DrakiaXYZ-Waypoints/DrakiaXYZ-Waypoints.dll", "3"))

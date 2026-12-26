@@ -4,6 +4,8 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from candidate import load_candidate
+
 from navigation_report import navigation_capture
 from report import capture
 from route_cases import replay, saved_attempt
@@ -78,12 +80,17 @@ def main():
     parser.add_argument("work", type=Path)
     parser.add_argument("--attempt", type=Path)
     parser.add_argument("--full", action="store_true", help="Check direct results from a full cold survey")
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--sha256")
     args = parser.parse_args()
+    if bool(args.candidate) != bool(args.sha256) or args.candidate and not args.attempt:
+        parser.error("Provide --attempt, --candidate and --sha256 together for a trial")
     pairs, filled, groups = controls(args.work)
     if args.attempt is None:
         print(json.dumps(pairs))
         return 0
-    trial = navigation_capture(args.attempt, capture, screening=not args.full)
+    candidate = load_candidate(args.candidate, args.sha256) if args.candidate else None
+    trial = navigation_capture(args.attempt, capture, screening=not args.full, candidate=candidate)
     if not trial["valid"] or trial["map"] != "Interchange" or not args.full and trial["focus"] != pairs:
         parser.error(f"Unverified or different screen: {trial['reason']} {trial.get('missing', [])}")
     result = {name: score(trial, filled, keys) for name, keys in groups.items()}

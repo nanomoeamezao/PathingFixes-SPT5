@@ -5,6 +5,8 @@ from collections import Counter, defaultdict
 from itertools import combinations
 from pathlib import PurePosixPath
 
+from candidate import FILES, SOURCE, verified_trial
+
 
 PROVIDERS = {
     "Stock": (False, False, False),
@@ -180,16 +182,18 @@ def invalid_observation(evidence, expected, navigation, identity, scanner):
     return None
 
 
-def navigation_capture(attempt, capture, *, screening=False):
+def navigation_capture(attempt, capture, *, screening=False, candidate=None):
     slot = attempt.parent
     map_dir, stack_dir, mode_dir, variant_dir, batch_dir = attempt.parents[1:6]
     row = dict(run=attempt.name, map=map_dir.name, stack=stack_dir.name, navigation=stack_dir.name,
                mode=mode_dir.name, variant=variant_dir.name, batch=batch_dir.name, repeat=int(slot.name),
                valid=False, reason="malformed_or_missing_capture", navigation_state="unresolved", routes={})
     try:
-        if screening:
-            row["navigation"] = stack_dir.name.removesuffix("Focus")
-            if row["stack"] != row["navigation"] + "Focus" or row["navigation"] not in PROVIDERS:
+        if screening or candidate is not None:
+            suffix = ("Trial" if candidate is not None else "") + ("Focus" if screening else "")
+            row["navigation"] = stack_dir.name.removesuffix(suffix)
+            if (row["stack"] != row["navigation"] + suffix or row["navigation"] not in PROVIDERS
+                    or row["variant"] != "Candidate" or row["mode"] not in ("Scan", "Walk")):
                 return row | dict(reason="wrong_screening_stack")
         status = read(attempt / "status.json")
         if any(status[key] != row[key] for key in (*GROUP, "run", "stack", "navigation")):
@@ -247,6 +251,16 @@ def navigation_capture(attempt, capture, *, screening=False):
         if not base or digest != suffix.casefold():
             return row | dict(reason="stack_hash_mismatch")
         stack_files = manifest(artifacts)
+        if any(record.get("candidateManifest") != candidate for record in (status, inputs, request)):
+            return row | dict(reason="candidate_identity_mismatch")
+        if candidate is not None:
+            if request["invisible"] is not True or not verified_trial(candidate, evidence, stack_files, base):
+                return row | dict(reason="unverified_candidate")
+        elif evidence.get("candidateHash") is not None or (
+                expected["pathing"] and row["map"].casefold() == "interchange"
+                and any(stack_files.get("bepinex/plugins/navtest.pathingfixes/fills/" + name)
+                        != SOURCE[k].casefold() for k, name in FILES.items())):
+            return row | dict(reason="unexpected_experimental_fill")
         fixed = inputs["fixed"]
         controls = manifest(fixed["files"])
         if (not all(sha256(fixed[key]) for key in ("seedSha256", "catalogSha256", "launcherSha256"))
