@@ -138,9 +138,11 @@ def invalid_observation(evidence, expected, navigation, identity, scanner):
             or type(scanner_agent) is not int or type(evidence["agent"]) is not int or scanner_agent != evidence["agent"]):
         return "incomplete_navigation_capture"
     before, after, settled = (evidence[phase]["surfaces"] for phase in ("before", "after", "settled"))
-    stock = {surface["id"] for surface in active_surfaces(before) if surface["agent"] == 0}
+    customs = evidence["map"].casefold() == "bigmap"
+    expected_agent = 1479372276 if customs else 0
+    original = active_surfaces(before)
+    stock = {s["id"] for s in original if s["agent"] == expected_agent}
     active = active_surfaces(settled)
-    active_default = any(s["agent"] == 0 for s in active)
     scanner_only = (evidence["surfaceEvidence"] == "scanner-only" and not active
                     and not expected["bundle"] and evidence["meshState"] == "stock")
     if after != settled:
@@ -162,9 +164,11 @@ def invalid_observation(evidence, expected, navigation, identity, scanner):
     if expected["bundle"]:
         if evidence["state"] == "fallback" or waypoints["state"] == "fallback":
             return "required_bundle_fallback"
-        if waypoints["load"] != "asset-loaded" or not is_registration(waypoints) or waypoints["agent"] != 0:
+        if (waypoints["load"] != "asset-loaded" or not is_registration(waypoints)
+                or waypoints["agent"] != expected_agent or scanner_agent != expected_agent
+                or customs and (len(original) != 1 or original[0]["name"] != "NavMesh-Main_Customs")):
             return "unverified_replacement"
-        if active_default or pathing_registered:
+        if any(s["agent"] == expected_agent for s in active) or pathing_registered:
             return "conflicting_registration"
         if not stock or not stock <= {s["id"] for s in after if s["valid"] is False}:
             return "unverified_replacement"

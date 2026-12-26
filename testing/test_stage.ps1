@@ -22,7 +22,7 @@ function New-FixtureFile([string]$Path, [string]$Text = 'fixture') {
 
 if ($WaypointsNavmesh) {
     foreach ($alias in $waypointsBundles.Keys) { $null = Get-WaypointsStageBundle $alias $WaypointsNavmesh }
-    Write-Output 'All 11 upstream Waypoints hashes verified'
+    Write-Output 'All 11 pinned Waypoints hashes verified'
 }
 
 $testRoot = Join-Path $PSScriptRoot 'work'
@@ -180,6 +180,8 @@ try {
     Assert-StageFailure { Get-WaypointsStageBundle Woods $testNavmesh } 'Missing matching Waypoints bundle'
     New-FixtureFile "$testNavmesh\factory4-navmesh.bundle" 'Wrong file'
     Assert-StageFailure { Get-WaypointsStageBundle 'factory4_day' $testNavmesh } 'hash mismatch'
+    New-FixtureFile "$testNavmesh\bigmap-navmesh.bundle" 'Unrecognized Customs conversion'
+    Assert-StageFailure { Get-WaypointsStageBundle 'bigmap' $testNavmesh } 'hash mismatch'
     Assert-StageFailure { Get-WaypointsStageBundle 'Factory' $testNavmesh } 'No pinned Waypoints bundle alias'
 
     $trialRoot = "$work\trial"

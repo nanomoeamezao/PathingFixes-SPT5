@@ -125,7 +125,14 @@ function Get-WaypointsStageBundle([string]$MapId, [string]$Folder) {
     $source = Get-SafeStageItem (Join-Path $directory.FullName $filename)
     if (!$source -or $source.PSIsContainer) { throw "Missing matching Waypoints bundle $filename for $MapId" }
     $hash = (Get-FileHash -LiteralPath $source.FullName).Hash
-    if ($hash -cne $waypointsBundles[$alias]) { throw "Waypoints bundle hash mismatch for $MapId ($filename)" }
+    $converted = $alias -eq 'bigmap' -and $hash -ceq 'BF1F07535573F558043B0219D6114EE3E631192338AEC763E672E01041A74968'
+    if ($converted) {
+        $recipe = Get-SafeStageItem (Join-Path $directory.FullName 'bigmap-navmesh.json')
+        if (!$recipe -or $recipe.PSIsContainer -or
+            (Get-FileHash -LiteralPath $recipe.FullName).Hash -cne '8B6EE48E3192E98839ADF28AA660D04A83D2445EF3A586E6BC4F7E20BD3CBC14') {
+            throw 'Missing or mismatched Customs conversion manifest'
+        }
+    } elseif ($hash -cne $waypointsBundles[$alias]) { throw "Waypoints bundle hash mismatch for $MapId ($filename)" }
     [ordered]@{
         source = $source.FullName
         manifest = [ordered]@{ file = "$waypointsStagePath\navmesh\$filename".Replace('\','/'); sha256 = $hash; alias = $alias }

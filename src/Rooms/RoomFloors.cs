@@ -22,6 +22,7 @@ namespace PathingFixes.Rooms
     // again and logged; the game's own navmesh is never changed.
     internal static class RoomFloors
     {
+        private const string Mazuto = "bigmap-mazuto";
         private const float DoorSearch = 2.0f;     // m from the doorway to the door's hinge
         // The link's ends come from the room list (offline, from the exact meshes: "in" on the room's floor about 1.2 m
         // from the doorway, "out" on the game's floor about 1.2 m the other way). The second try moves both ends a
@@ -134,11 +135,11 @@ namespace PathingFixes.Rooms
             }
             foreach (Room room in Rooms)
             {
-                if (room.Failed || room.Door == null)
+                if (room.Failed || (room.Door == null && room.Id != Mazuto))
                 {
                     continue;
                 }
-                if (!room.Live && room.Door.DoorState != EDoorState.Locked && !LockedAcross(room))
+                if (!room.Live && room.Door != null && room.Door.DoorState != EDoorState.Locked && !LockedAcross(room))
                 {
                     Activate(room, "door " + room.Door.DoorState);
                 }
@@ -150,7 +151,7 @@ namespace PathingFixes.Rooms
                     {
                         // try the other link length once more, then give up on the room
                         Remove(room);
-                        PathingFixesPlugin.Log.LogInfo($"Room floor {room.Id}: recheck failed ({bad}), door {room.Door.DoorState}");
+                        PathingFixesPlugin.Log.LogInfo($"Room floor {room.Id}: recheck failed ({bad}), door {room.Door?.DoorState}");
                         room.Reach++;
                         Activate(room, "recheck");
                     }
@@ -244,6 +245,43 @@ namespace PathingFixes.Rooms
             }
             PathingFixesPlugin.Log.LogInfo($"Room floors: '{map}' {listed} listed, {Rooms.Count} behind a door ({open} unlocked at start, the rest wait for their door), {noDoor} skipped (no single door), {noData} without data");
             TestCounters.Add("navmesh.rooms.listed", Rooms.Count);
+            if (map == "bigmap" && PathingApi.NavAgentType == 1479372276)
+            {
+                AddMazutoStairs(dir);
+            }
+        }
+
+        private static void AddMazutoStairs(string dir)
+        {
+            string file = Path.Combine(dir, Mazuto + ".bundle");
+            if (!File.Exists(file)) return;
+            var room = new Room
+            {
+                Id = Mazuto,
+                Out = new Vector3(566.9f, 1.41f, -76.15f),
+                In = new Vector3(565.9f, 1.9f, -76.033f),
+                Center = new Vector3(563.13f, 6.75f, -77.27f)
+            };
+            if (NavMesh.SamplePosition(room.Center, out _, 1f, NavMesh.AllAreas)
+                || NavMesh.SamplePosition(new Vector3(567.575f, 6.75f, -83.65f), out _, 1f, NavMesh.AllAreas)
+                || !NavMesh.SamplePosition(room.Out, out _, .25f, NavMesh.AllAreas))
+                return;
+            try
+            {
+                room.Data = Data(file, room.Id);
+                if (room.Data == null || room.Data.name != "PFRoom-" + Mazuto
+                    || room.Data.buildSettings.agentTypeID != PathingApi.NavAgentType)
+                {
+                    Fail(room, "unexpected Customs stair mesh");
+                    return;
+                }
+                Rooms.Add(room);
+                Activate(room, "open stairs");
+            }
+            catch (Exception ex)
+            {
+                Fail(room, ex.Message);
+            }
         }
 
         private static Vector3 Vec(JsonElement a) => new Vector3(a[0].GetSingle(), a[1].GetSingle(), a[2].GetSingle());
@@ -396,13 +434,14 @@ namespace PathingFixes.Rooms
         private static void Activate(Room room, string why)
         {
             string bad = "no link length left";
-            for (; room.Reach < LinkPush.Length; room.Reach++)
+            for (; room.Reach < (room.Id == Mazuto ? 1 : LinkPush.Length); room.Reach++)
             {
                 bad = TryAdd(room, LinkPush[room.Reach]);
                 if (bad == null)
                 {
                     room.CheckAt = Time.time + RecheckSeconds;
-                    PathingFixesPlugin.Log.LogInfo($"Room floor {room.Id} added ({why}, door {room.Door.name}, link try {room.Reach + 1})");
+                    string detail = room.Door == null ? why : $"{why}, door {room.Door.name}, link try {room.Reach + 1}";
+                    PathingFixesPlugin.Log.LogInfo($"Room floor {room.Id} added ({detail})");
                     TestCounters.Add("navmesh.rooms.added");
                     return;
                 }
@@ -433,7 +472,7 @@ namespace PathingFixes.Rooms
                 startPosition = room.Outside,
                 endPosition = room.Inside,
                 width = 0f,
-                costModifier = -1f,
+                costModifier = room.Id == Mazuto ? 24f : -1f,
                 bidirectional = true,
                 area = 0,
                 agentTypeID = PathingApi.NavAgentType,
@@ -469,6 +508,11 @@ namespace PathingFixes.Rooms
                 var inner = new NavMeshPath();
                 NavMesh.CalculatePath(inside, hitMid.position, NavMesh.AllAreas, inner);
                 return $"corridor to room middle: {path.status} (doorway inside end to middle: {inner.status}; middle at {hitMid.position.x:0.0},{hitMid.position.y:0.0},{hitMid.position.z:0.0})";
+            }
+            if (room.Id == Mazuto && (!NavMesh.CalculatePath(hitMid.position, outside, NavMesh.AllAreas, path)
+                || path.status != NavMeshPathStatus.PathComplete))
+            {
+                return "no return route down the stairs";
             }
             foreach (float h in new[] { 0.5f, 1.3f })
             {

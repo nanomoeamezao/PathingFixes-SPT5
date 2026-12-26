@@ -181,10 +181,10 @@ public sealed partial class Scan
             var stageDeadline = Environment.TickCount64 + 3000;
             local.Teleport(start);
             Write("stage", new { target = route.Target.Key, origin = route.Origin.Key, route.Direction, at = Point(start) });
+            yield return 1;
             while (Environment.TickCount64 < stageDeadline
                 && (Vector3.Distance(start, local.Position) > .75f || local.MovementContext.IsGrounded != true))
                 yield return 1;
-            yield return 1;
         }
         if (Vector3.Distance(start, local.Position) > .85f || !local.MovementContext.IsGrounded || FindDanger(local.Position) != null)
         {
@@ -276,7 +276,8 @@ public sealed partial class Scan
                 currentObstruction = ahead.Value.Name;
                 break;
             }
-            if (!GroundSupported(lookAhead))
+            var slope = (waypoint.y - at.y) * (.5f / Mathf.Max(.5f, forward.magnitude));
+            if (!GroundSupported(lookAhead) && !GroundSupported(lookAhead + Vector3.up * Mathf.Clamp(slope, -.35f, .35f)))
             {
                 status = "unsupported_floor";
                 break;

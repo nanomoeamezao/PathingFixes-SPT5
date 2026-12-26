@@ -165,7 +165,8 @@ internal sealed class NavigationProbe(string output, string run, string map, str
             else fillRejection = entry.Level == LogLevel.Info ? "disabled" : "fill-rejected";
         }
         if (waypointBundle != null && message.Contains(waypointBundle, StringComparison.OrdinalIgnoreCase)
-            && (message.StartsWith("Error loading navMeshBundle:", StringComparison.Ordinal)
+            && (message.StartsWith("Rejected Customs bundle ", StringComparison.Ordinal)
+                || message.StartsWith("Error loading navMeshBundle:", StringComparison.Ordinal)
                 || message.StartsWith("Bundle did not contain a NavMeshData asset", StringComparison.Ordinal)))
             waypointRejected = true;
     }
@@ -205,7 +206,7 @@ internal sealed class NavigationProbe(string output, string run, string map, str
             }
             catch (Exception error) { problem = error.GetType().Name; }
         }
-        int? agent = scannerEstimatedAgent ?? waypoints.Agent ?? pathing.Agent ??
+        int? agent = scannerEstimatedAgent ?? (waypoints.Valid ? waypoints.Agent : null) ?? pathing.Agent ??
             settled?.Surfaces.FirstOrDefault(surface => surface.Valid)?.Agent;
         bool hasHandles = pathing.Valid || waypoints.Valid || settled?.Surfaces.Any(surface => surface.Valid) == true;
         string surfaceEvidence = hasHandles ? "registered-handles" : scannerSettled == true ? "scanner-only" : "unavailable";
@@ -254,15 +255,18 @@ internal sealed class NavigationProbe(string output, string run, string map, str
         if (!Expected.Waypoints) return new("absent", "absent");
         var handle = replacement != null && waypointInstance?.GetValue(replacement) is NavMeshDataInstance instance ? instance : default;
         bool valid = handle.valid;
-        var original = before?.Surfaces.Where(surface => surface.Valid && surface.Agent == 0).ToArray() ?? [];
+        bool customs = map.Equals("bigmap", StringComparison.OrdinalIgnoreCase);
+        int agent = customs ? 1479372276 : 0;
+        var original = before?.Surfaces.Where(surface => surface.Valid && surface.Agent == agent).ToArray() ?? [];
         bool removed = original.Length > 0 && after != null
+            && (!customs || original is [{ Name: "NavMesh-Main_Customs" }])
             && original.All(surface => after.Surfaces.Any(current => current.Id == surface.Id && !current.Valid))
-            && settled.Surfaces.All(surface => !surface.Valid || surface.Agent != 0);
+            && settled.Surfaces.All(surface => !surface.Valid || surface.Agent != agent);
         bool unchanged = before != null && after != null && before.Surfaces.SequenceEqual(after.Surfaces);
         string load = !waypointBundlePresent ? "no-bundle" : !waypointEnabled ? "disabled" : waypointAttempts > 0 ? "asset-loaded"
             : waypointRejected ? "rejected" : "unresolved";
         bool ready = initializations == 1 && after != null;
-        string state = ready && valid && waypointApplied == true && waypointAttempts == 1 && waypointAgent == 0 && removed ? "registered"
+        string state = ready && valid && waypointApplied == true && waypointAttempts == 1 && waypointAgent == agent && removed ? "registered"
             : ready && !valid && unchanged && (load is "no-bundle" or "disabled" or "rejected" || waypointApplied == false) ? "fallback"
             : "unresolved";
         return new(state, load, handle.id == 0 ? null : handle.id, valid, waypointAgent, removed, ready,
@@ -273,8 +277,8 @@ internal sealed class NavigationProbe(string output, string run, string map, str
     {
         if (pathing.Valid && waypoints.Valid) conflicts.Add("multiple-replacement-handles");
         if (pathing.Valid && pathing.StockRemoved == false) conflicts.Add("pathing-stock-not-emptied");
-        if (waypoints.Valid && settled.Surfaces.Any(surface => surface.Valid && surface.Agent == 0))
-            conflicts.Add("waypoints-and-default-surfaces");
+        if (waypoints.Valid && settled.Surfaces.Any(surface => surface.Valid && surface.Agent == waypoints.Agent))
+            conflicts.Add("waypoints-and-stock-surfaces");
         if (settled.Surfaces.Where(surface => surface.Valid && surface.DataId != null)
             .GroupBy(surface => (surface.DataId, surface.Agent, surface.At, surface.Rotation)).Any(group => group.Count() > 1))
             conflicts.Add("duplicate-surface-registration");

@@ -63,13 +63,14 @@ def capture_fixture(root, navigation, paths, *, map_id="Shoreline", change=None,
     if waypoints:
         plugins.add("xyz.drakia.waypoints")
         artifacts.append(item("BepInEx/plugins/DrakiaXYZ-Waypoints/DrakiaXYZ-Waypoints.dll", "3"))
-    bundle_entry = item("BepInEx/plugins/DrakiaXYZ-Waypoints/navmesh/shoreline-navmesh.bundle", "4") if bundle else None
+    alias = map_id.lower()
+    bundle_entry = item(f"BepInEx/plugins/DrakiaXYZ-Waypoints/navmesh/{alias}-navmesh.bundle", "4") if bundle else None
     if bundle_entry:
         artifacts.append(bundle_entry)
     fixed = dict(invisible=True, seedSha256="5" * 64, files=files, settings=[item("BepInEx.cfg", "6")],
                  catalogSha256="7" * 64, launcherSha256="8" * 64)
     build = "SPT-5.0.0-EFT-48982-" + write(slot.parent / "stack.json", artifacts + list(extra_artifacts))
-    inputs = dict(fixed=fixed, mapFiles=[item("SPT_Runtime/SPT_Data/database/locations/shoreline/base.json", "7")],
+    inputs = dict(fixed=fixed, mapFiles=[item(f"SPT_Runtime/SPT_Data/database/locations/{alias}/base.json", "7")],
                   walks=None, botTrial=None, populatedSamples=None)
     if change:
         change(inputs)
@@ -78,7 +79,7 @@ def capture_fixture(root, navigation, paths, *, map_id="Shoreline", change=None,
     expected = dict(pathing=pathing, waypoints=waypoints, bundle=bundle, orbit=False, sain=False, mixer=False)
     setup = dict(navigation=navigation, expectedStack=expected,
                  waypointsConfig="9" * 64 if waypoints else None,
-                 navigationBundle=(dict(bundle_entry, alias="shoreline") if bundle else None))
+                 navigationBundle=(dict(bundle_entry, alias=alias) if bundle else None))
     write(slot / "navigation.json", dict(setup, build=build))
     write(directory / "request.json", dict(identity, **setup, world=1, profile="SAINTest", invisible=True))
     write(directory / "status.json", dict(identity, **setup, status="complete", questStateUnchanged=True,
@@ -257,6 +258,27 @@ class CompareNavigation(unittest.TestCase):
         for run in report["runs"]:
             self.assertEqual(run["scanner_inferred_agent"], agent)
             self.assertFalse(run["scanner_agent_filtered"])
+
+    def test_customs_requires_matching_stock_and_replacement(self):
+        agent = 1479372276
+
+        def customs(nav, stock, _):
+            stock.update(agent=agent, name="NavMesh-Main_Customs")
+            for phase in ("after", "settled"):
+                nav[phase]["surfaces"] = [dict(stock, valid=False)]
+            nav["waypoints"].update(agent=agent)
+
+        self.capture("Waypoints", [("spawn", "complete", {}, {})], map_id="bigmap",
+                     observation=customs, scanner_agent=agent)
+        self.assertEqual(self.report()["runs"][0]["scanner_inferred_agent"], agent)
+
+        def wrong_surface(nav, stock, replacement):
+            customs(nav, stock, replacement)
+            stock["name"] = "Scene"
+
+        self.capture("Combined", [("spawn", "complete", {}, {})], map_id="bigmap",
+                     observation=wrong_surface, scanner_agent=agent)
+        self.assertIn("unverified_replacement", [r.get("reason") for r in self.report(1)["runs"]])
 
     def test_waypoints_still_requires_default_replacement_agent(self):
         self.capture("Waypoints", [("Shorl_V-Ex", "complete", {}, {})],
