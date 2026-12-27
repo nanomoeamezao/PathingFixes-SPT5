@@ -8,6 +8,8 @@ OpenAI Codex tested this branch with [the companion SPT 5 Waypoints build](https
 
 The [Customs follow-up](CUSTOMS-48982.md) tested a locally converted bundle on EFT 48982. The scanner found 15 newly clear routes and lost three. The report covers player walks, bot movement, Mazuto and rollback.
 
+The [Ground Zero follow-up](GROUND-ZERO-48982.md) covers the Kord stairs and upper floor. Generate a separate bundle for each variant with the [local converter](tools/navmesh/README.md#ground-zero-on-eft-48982). The room package stays unchanged.
+
 See the [comparison and remaining limitations](https://github.com/nanomoeamezao/ORBIT-for-SPT-5/blob/main/NAVIGATION-COMPARISON.md) before choosing a setup. The [scanner, walker and local mesh preview](testing/README.md) are separate test tools.
 
 ## Build

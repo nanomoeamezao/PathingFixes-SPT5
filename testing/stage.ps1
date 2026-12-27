@@ -121,16 +121,22 @@ function Get-WaypointsStageBundle([string]$MapId, [string]$Folder) {
     if (!$Folder) { throw 'Set WAYPOINTS_NAVMESH or provide -WaypointsNavmesh with the extracted navmesh folder' }
     $directory = Get-SafeStageItem ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Folder))
     if (!$directory.PSIsContainer) { throw 'Missing Waypoints bundle directory' }
+    if ($MapId -eq 'sandbox_high' -and (Get-SafeStageItem (Join-Path $directory.FullName 'sandbox_high-navmesh.bundle'))) {
+        $alias = 'sandbox_high'
+    }
     $filename = "$alias-navmesh.bundle"
     $source = Get-SafeStageItem (Join-Path $directory.FullName $filename)
     if (!$source -or $source.PSIsContainer) { throw "Missing matching Waypoints bundle $filename for $MapId" }
     $hash = (Get-FileHash -LiteralPath $source.FullName).Hash
-    $converted = $alias -eq 'bigmap' -and $hash -ceq 'BF1F07535573F558043B0219D6114EE3E631192338AEC763E672E01041A74968'
-    if ($converted) {
-        $recipe = Get-SafeStageItem (Join-Path $directory.FullName 'bigmap-navmesh.json')
-        if (!$recipe -or $recipe.PSIsContainer -or
-            (Get-FileHash -LiteralPath $recipe.FullName).Hash -cne '8B6EE48E3192E98839ADF28AA660D04A83D2445EF3A586E6BC4F7E20BD3CBC14') {
-            throw 'Missing or mismatched Customs conversion manifest'
+    $manifestHash = switch ("$($MapId.ToLowerInvariant())/$hash") {
+        'bigmap/BF1F07535573F558043B0219D6114EE3E631192338AEC763E672E01041A74968' { '8B6EE48E3192E98839ADF28AA660D04A83D2445EF3A586E6BC4F7E20BD3CBC14' }
+        'sandbox/4475D8B9D1033799B17E8109FCADAC9E529CB2A5623D2C891D5E5C3E81CB2FDD' { '583B23B606A92E6D28E21EE474329048439E902C1B76C6DCD443BA8E26EC4D80' }
+        'sandbox_high/F1FD6A1FFE9D59C91EA616BFB924E65F7681D8F88AC62D54907716FF3D619F85' { '23807E3922DECEA08D94CED8B80B95599890704C170D3AE384C30BF04853BC03' }
+    }
+    if ($manifestHash -and $alias -eq $MapId) {
+        $recipe = Get-SafeStageItem (Join-Path $directory.FullName "$alias-navmesh.json")
+        if (!$recipe -or $recipe.PSIsContainer -or (Get-FileHash -LiteralPath $recipe.FullName).Hash -cne $manifestHash) {
+            throw "Missing or mismatched $alias conversion manifest"
         }
     } elseif ($hash -cne $waypointsBundles[$alias]) { throw "Waypoints bundle hash mismatch for $MapId ($filename)" }
     [ordered]@{

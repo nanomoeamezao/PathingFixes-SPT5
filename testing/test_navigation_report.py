@@ -280,6 +280,22 @@ class CompareNavigation(unittest.TestCase):
                      observation=wrong_surface, scanner_agent=agent)
         self.assertIn("unverified_replacement", [r.get("reason") for r in self.report(1)["runs"]])
 
+    def test_ground_zero_requires_native_agent_and_global_surface_for_each_map(self):
+        agent = -1923039037
+
+        def converted(nav, stock, _):
+            stock.update(agent=agent, name="NavMesh-Global")
+            for phase in ("after", "settled"):
+                nav[phase]["surfaces"] = [dict(stock, valid=False)]
+            nav["waypoints"].update(agent=agent)
+
+        for location in ("Sandbox", "Sandbox_high"):
+            self.capture("Waypoints", [("spawn", "complete", {}, {})], map_id=location,
+                         observation=converted, scanner_agent=agent)
+        self.assertEqual(len(self.report()["runs"]), 2)
+        self.capture("Combined", [("spawn", "complete", {}, {})], map_id="Sandbox_high")
+        self.assertIn("unverified_replacement", [r.get("reason") for r in self.report(1)["runs"]])
+
     def test_waypoints_still_requires_default_replacement_agent(self):
         self.capture("Waypoints", [("Shorl_V-Ex", "complete", {}, {})],
                      observation=lambda nav, *_: nav["waypoints"].update(agent=1479372276))

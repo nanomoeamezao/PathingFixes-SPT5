@@ -19,9 +19,23 @@ Run this example from the repository root in PowerShell. Set `$attempt` to a sin
 python -B tools/navmesh/compatibility.py --game-data "$env:SPT_ROOT\EscapeFromTarkov_Data" --run $attempt --surface NavMesh-Road --candidate "$env:WAYPOINTS_NAVMESH\interchange-navmesh.bundle"
 ```
 
-Check the stock issues, staged candidate match, comparison reasons and group counts. A successful command can report an ineligible asset. The reader checks the named surface against its AI scene reference and backing asset. Run the two Woods surfaces separately. Use the corresponding run for each Ground Zero variant, even though both select the same Waypoints bundle.
+Check the stock issues, staged candidate match, comparison reasons and group counts. A successful command can report an ineligible asset. The reader checks the named surface against its AI scene reference and backing asset. Run the two Woods surfaces separately. Use the corresponding run for each Ground Zero variant, when checking the original shared Waypoints bundle. The local conversions below use separate files.
 
 Use `--origin` only with independent provenance for the candidate. The JSON must identify the map, scene, surface, build and SHA-256 of those exact bytes. Copying these values from a proposed destination cannot establish the source build. Unknown provenance blocks eligibility. Matching serialized edges also needs a runtime check of link direction, clearance and movement.
+
+## Ground Zero on EFT 48982
+
+[The converter](sandbox.py) needs the installed EFT 48982 data, SPT 5 location databases, the existing room list and the original Waypoints 1.9.0 `sandbox-navmesh.bundle`. Set `WAYPOINTS_NAVMESH` to the original bundle directory if the game folder already contains a conversion. Use UnityPy 1.25.2 and a fresh output directory. The generator refuses to overwrite a bundle or its manifest.
+
+```powershell
+New-Item -ItemType Directory testing/work/ground-zero-output
+python -B tools/navmesh/sandbox.py "$env:SPT_ROOT" testing/work/ground-zero-output
+python -B -m unittest discover -s tools/navmesh -p 'test_sandbox.py'
+```
+
+Each scene uses agent -1923039037 with 0.07 m cells. The converter follows the surface reference in level 508 or 512, checks the backing asset and keeps that scene's 1,080 native tile records. It isolates 252 Waypoints polygons at the Kord stairs and upper floor. Clipping them to the native 17.92 m grid produces 304 additions across seven tiles. The stair flights keep their detail heights. At the bottom three triangles join the two lowest samples across the width of the stairs. This keeps the slope from extending onto the flat landing. The foot joins one native edge, which differs between the two variants. The converter rebuilds the affected spatial indexes. The original stock polygons remain in place, including the sniper floor. The conditional room and eastern transit area stay outside the addition.
+
+Keep both generated bundles and manifests private. The [matching Waypoints build](https://github.com/nanomoeamezao/SPT-Waypoints/blob/navigation-comparison/SPT5/README.md#ground-zero-on-eft-48982) checks the bundle per scene. The private runner also checks its adjacent manifest. See the [trial results](../../GROUND-ZERO-48982.md) for what the checks cover.
 
 ## Customs on EFT 48982
 

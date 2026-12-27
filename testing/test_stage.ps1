@@ -177,6 +177,9 @@ try {
     $night = Get-WaypointsStageBundle 'factory4_night' $testNavmesh
     $high = Get-WaypointsStageBundle 'Sandbox_high' $testNavmesh
     Assert-Fixture ($night.manifest.alias -ceq 'factory4' -and $high.manifest.alias -ceq 'sandbox') 'Shared aliases changed'
+    New-FixtureFile "$testNavmesh\sandbox_high-navmesh.bundle" 'Unrecognized high-level conversion'
+    Assert-StageFailure { Get-WaypointsStageBundle 'Sandbox_high' $testNavmesh } 'hash mismatch'
+    Assert-Fixture ((Get-WaypointsStageBundle 'Sandbox' $testNavmesh).manifest.alias -ceq 'sandbox') 'Low map switched to high'
     Assert-StageFailure { Get-WaypointsStageBundle Woods $testNavmesh } 'Missing matching Waypoints bundle'
     New-FixtureFile "$testNavmesh\factory4-navmesh.bundle" 'Wrong file'
     Assert-StageFailure { Get-WaypointsStageBundle 'factory4_day' $testNavmesh } 'hash mismatch'

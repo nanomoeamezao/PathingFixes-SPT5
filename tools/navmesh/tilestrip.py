@@ -36,6 +36,15 @@ def strip(b, keep):
         if n[6] >= 0 and n[6] not in leaves:
             leaves[n[6]] = (list(n[0:3]), list(n[3:6]))
     items = [(leaves[old][0], leaves[old][1], remap[old]) for old in keep]
+    bv = build_tree(items)
+    head = bytearray(b[:72])
+    struct.pack_into("<i", head, 20, len(keep))
+    struct.pack_into("<i", head, 28, len(keep))
+    struct.pack_into("<i", head, 40, len(bv) // 16)
+    return bytes(head) + b[72:poff] + bytes(polys) + dms + b[dvoff:bvoff] + bv + b[end:]
+
+
+def build_tree(items):
     nodes = []
 
     def sub(its):
@@ -63,11 +72,6 @@ def strip(b, keep):
     # Unity always stores 2 x polyCount BV nodes (Detour allocates polyCount*2; the 2n-1 used nodes come first, the rest
     # are zero). A stripped tile with fewer nodes than that is not found by navmesh queries in game when it is down to
     # one polygon (2026-12-17, Shoreline: 45 such tiles were dead, walk bots stopped at their borders), so pad to 2n.
-    while len(nodes) < 2 * len(keep):
+    while len(nodes) < 2 * len(items):
         nodes.append(([0, 0, 0], [0, 0, 0], 0))
-    bv = b"".join(struct.pack("<6Hi", *n[0], *n[1], n[2]) for n in nodes)
-    head = bytearray(b[:72])
-    struct.pack_into("<i", head, 20, len(keep))
-    struct.pack_into("<i", head, 28, len(keep))
-    struct.pack_into("<i", head, 40, len(nodes))
-    return bytes(head) + b[72:poff] + bytes(polys) + dms + b[dvoff:bvoff] + bv + b[end:]
+    return b"".join(struct.pack("<6Hi", *n[0], *n[1], n[2]) for n in nodes)

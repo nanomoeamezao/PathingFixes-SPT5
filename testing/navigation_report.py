@@ -43,7 +43,7 @@ PRIORITY_TARGETS = {
     },
 }
 FLARE_EXITS = {"e9_sniper", "sniper_exit", "customs_sniper_exit", "wood_sniper_exit"}
-BUNDLE_ALIASES = {"factory4_day": "factory4", "factory4_night": "factory4", "sandbox_high": "sandbox"}
+BUNDLE_ALIASES = {"factory4_day": "factory4", "factory4_night": "factory4"}
 IDENTITY = ("run", "map", "mode", "variant", "batch", "stack", "repeat", "build", "inputs")
 GROUP = ("batch", "variant", "mode", "map", "repeat")
 SETUP = ("navigation", "navigationBundle", "waypointsConfig")
@@ -138,8 +138,12 @@ def invalid_observation(evidence, expected, navigation, identity, scanner):
             or type(scanner_agent) is not int or type(evidence["agent"]) is not int or scanner_agent != evidence["agent"]):
         return "incomplete_navigation_capture"
     before, after, settled = (evidence[phase]["surfaces"] for phase in ("before", "after", "settled"))
-    customs = evidence["map"].casefold() == "bigmap"
-    expected_agent = 1479372276 if customs else 0
+    location = evidence["map"].casefold()
+    expected_agent, surface = {
+        "bigmap": (1479372276, "NavMesh-Main_Customs"),
+        "sandbox": (-1923039037, "NavMesh-Global"),
+        "sandbox_high": (-1923039037, "NavMesh-Global"),
+    }.get(location, (0, None))
     original = active_surfaces(before)
     stock = {s["id"] for s in original if s["agent"] == expected_agent}
     active = active_surfaces(settled)
@@ -166,7 +170,7 @@ def invalid_observation(evidence, expected, navigation, identity, scanner):
             return "required_bundle_fallback"
         if (waypoints["load"] != "asset-loaded" or not is_registration(waypoints)
                 or waypoints["agent"] != expected_agent or scanner_agent != expected_agent
-                or customs and (len(original) != 1 or original[0]["name"] != "NavMesh-Main_Customs")):
+                or surface and (len(original) != 1 or original[0]["name"] != surface)):
             return "unverified_replacement"
         if any(s["agent"] == expected_agent for s in active) or pathing_registered:
             return "conflicting_registration"

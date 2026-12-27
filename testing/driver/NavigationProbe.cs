@@ -81,7 +81,8 @@ internal sealed class NavigationProbe(string output, string run, string map, str
             waypointEnabled = toggle.Value;
             string alias = map.ToLowerInvariant();
             if (alias.StartsWith("factory4_", StringComparison.Ordinal)) alias = "factory4";
-            if (alias.StartsWith("sandbox", StringComparison.Ordinal)) alias = "sandbox";
+            if (alias == "sandbox_high" && !File.Exists(Path.Combine(directory, "sandbox_high-navmesh.bundle")))
+                alias = "sandbox";
             waypointBundle = alias + "-navmesh.bundle";
             var bundles = Directory.Exists(directory) ? Directory.GetFiles(directory, "*.bundle") : [];
             waypointBundlePresent = bundles.Length == 1 && string.Equals(Path.GetFileName(bundles[0]), waypointBundle,
@@ -166,6 +167,7 @@ internal sealed class NavigationProbe(string output, string run, string map, str
         }
         if (waypointBundle != null && message.Contains(waypointBundle, StringComparison.OrdinalIgnoreCase)
             && (message.StartsWith("Rejected Customs bundle ", StringComparison.Ordinal)
+                || message.StartsWith("Rejected Ground Zero bundle ", StringComparison.Ordinal)
                 || message.StartsWith("Error loading navMeshBundle:", StringComparison.Ordinal)
                 || message.StartsWith("Bundle did not contain a NavMeshData asset", StringComparison.Ordinal)))
             waypointRejected = true;
@@ -256,10 +258,12 @@ internal sealed class NavigationProbe(string output, string run, string map, str
         var handle = replacement != null && waypointInstance?.GetValue(replacement) is NavMeshDataInstance instance ? instance : default;
         bool valid = handle.valid;
         bool customs = map.Equals("bigmap", StringComparison.OrdinalIgnoreCase);
-        int agent = customs ? 1479372276 : 0;
+        bool groundZero = map.ToLowerInvariant() is "sandbox" or "sandbox_high";
+        int agent = customs ? 1479372276 : groundZero ? -1923039037 : 0;
         var original = before?.Surfaces.Where(surface => surface.Valid && surface.Agent == agent).ToArray() ?? [];
         bool removed = original.Length > 0 && after != null
             && (!customs || original is [{ Name: "NavMesh-Main_Customs" }])
+            && (!groundZero || before?.Surfaces is [{ Valid: true, Name: "NavMesh-Global" }])
             && original.All(surface => after.Surfaces.Any(current => current.Id == surface.Id && !current.Valid))
             && settled.Surfaces.All(surface => !surface.Valid || surface.Agent != agent);
         bool unchanged = before != null && after != null && before.Surfaces.SequenceEqual(after.Surfaces);
