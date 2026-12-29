@@ -302,9 +302,10 @@ function Set-PrivateStack($Bundle) {
         $deploy["$client\NavTest.Scanner"] = @("$PSScriptRoot\Scanner\bin\Release\net10.0\NavScanner.dll")
     }
     if ($WithOrbit) {
-        $deploy["$client\NavTest.Orbit"] = @("$orbitSource\Orbit\bin\Release\ORBIT.dll")
+        $output = if (Test-Path -LiteralPath "$orbitSource\Directory.Build.props") { 'bin\5.0\Release' } else { 'bin\Release' }
+        $deploy["$client\NavTest.Orbit"] = @("$orbitSource\Orbit\$output\ORBIT.dll")
         $deploy["$client\NavTest.OrbitObserver"] = @("$orbit\testing\observer\bin\Release\net10.0\OrbitObserver.dll")
-        $deploy["$mods\NavTest.Orbit"] = @("$orbitSource\Orbit.Server\bin\Release\net10.0\Orbit.Server.dll")
+        $deploy["$mods\NavTest.Orbit"] = @("$orbitSource\Orbit.Server\$output\net10.0\Orbit.Server.dll")
     }
     if ($ForceRat) {
         if (!$expectedStack.sain) { throw 'Mixer trial requires staged SAIN' }

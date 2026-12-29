@@ -35,7 +35,7 @@ python -B -m unittest discover -s tools/navmesh -p 'test_sandbox.py'
 
 Each scene uses agent -1923039037 with 0.07 m cells. The converter follows the surface reference in level 508 or 512, checks the backing asset and keeps that scene's 1,080 native tile records. It isolates 252 Waypoints polygons at the Kord stairs and upper floor. Clipping them to the native 17.92 m grid produces 304 additions across seven tiles. The stair flights keep their detail heights. At the bottom three triangles join the two lowest samples across the width of the stairs. This keeps the slope from extending onto the flat landing. The foot joins one native edge, which differs between the two variants. The converter rebuilds the affected spatial indexes. The original stock polygons remain in place, including the sniper floor. The conditional room and eastern transit area stay outside the addition.
 
-Keep both generated bundles and manifests private. The [matching Waypoints build](https://github.com/nanomoeamezao/SPT-Waypoints/blob/navigation-comparison/SPT5/README.md#ground-zero-on-eft-48982) checks the bundle per scene. The private runner also checks its adjacent manifest. See the [trial results](../../GROUND-ZERO-48982.md) for what the checks cover.
+The tested bundles are available in the [matching Waypoints repository](https://github.com/nanomoeamezao/SPT-Waypoints/tree/master/navmesh). Its loader checks the bundle per scene. The private runner also checks its adjacent manifest. See the [trial results](../../GROUND-ZERO-48982.md) for what the checks cover.
 
 ## Customs on EFT 48982
 
@@ -57,7 +57,7 @@ python -B tools/navmesh/customs.py "$env:SPT_ROOT" testing/work/customs-output
 python -B -m unittest discover -s tools/navmesh -p 'test_*.py'
 ```
 
-The matching Waypoints SPT 5 build accepts SHA-256 `BF1F07535573F558043B0219D6114EE3E631192338AEC763E672E01041A74968` for this map. Keep generated assets and game data local. The private runner needs both the bundle and its `bigmap-navmesh.json` manifest in the directory supplied to `-WaypointsNavmesh`. The manifest records the input hashes and selected tiles.
+The matching Waypoints SPT 5 build accepts SHA-256 `BF1F07535573F558043B0219D6114EE3E631192338AEC763E672E01041A74968` for this map. The tested bundle is available in the [Waypoints repository](https://github.com/nanomoeamezao/SPT-Waypoints/tree/master/navmesh). The private runner needs both the bundle and its `bigmap-navmesh.json` manifest in the directory supplied to `-WaypointsNavmesh`. The manifest records the input hashes and selected tiles.
 
 Back up the installed Waypoints DLL and original Customs bundle before replacing the pair. The game only needs the DLL and bundle. Use the ordinary Pathing Fixes room package. For rollback, close the game and restore both originals.
 

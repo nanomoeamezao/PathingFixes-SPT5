@@ -33,9 +33,9 @@ foreach ($dir in '.','testing/reference','testing/Scanner','testing/driver') {
     if ($LASTEXITCODE) { throw "Build failed in $dir" }
 }
 foreach ($dir in $orbit,"$orbit\work\reference") {
-    dotnet build "$dir\Orbit" -c Release "-p:SPTPath=$game" -p:DeployOnBuild=false
+    dotnet build "$dir\Orbit" -c Release -p:SPTVersion=5.0 "-p:SPTPath=$game" -p:DeployOnBuild=false
     if ($LASTEXITCODE) { throw "ORBIT client build failed in $dir" }
-    dotnet build "$dir\Orbit.Server" -c Release "-p:SPT_DIR=$game\SPT_Runtime" -p:DeployOnBuild=false
+    dotnet build "$dir\Orbit.Server" -c Release -p:SPTVersion=5.0 "-p:SPT_DIR=$game\SPT_Runtime" -p:DeployOnBuild=false
     if ($LASTEXITCODE) { throw "ORBIT server build failed in $dir" }
 }
 dotnet build "$orbit\testing\observer" -c Release "-p:SPTPath=$game" "-p:OrbitDll=$orbit\work\reference\Orbit\bin\Release\ORBIT.dll"

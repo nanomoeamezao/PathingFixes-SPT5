@@ -58,7 +58,7 @@ try {
         "$serverDir\SPT_Data\configs\http.json", "$client\DrakiaXYZ-Waypoints\DrakiaXYZ-Waypoints.dll"
         "$client\SAIN\SAIN.dll", "$client\DrakiaXYZ-BigBrain.dll", "$mods\Solarint-SAIN-ServerMod\SAINServerMod.dll"
         "$client\NavTest.PathingFixes\PathingFixes.dll", "$client\NavTest.Orbit\ORBIT.dll", "$mods\NavTest.Orbit\Orbit.Server.dll"
-        "$mods\NavTest.Orbit\config.json", "$orbit\Orbit\bin\Release\ORBIT.dll", "$orbit\Orbit.Server\bin\Release\net10.0\Orbit.Server.dll"
+        "$mods\NavTest.Orbit\config.json", "$orbit\Directory.Build.props", "$orbit\Orbit\bin\5.0\Release\ORBIT.dll", "$orbit\Orbit.Server\bin\5.0\Release\net10.0\Orbit.Server.dll"
         "$orbit\testing\observer\bin\Release\net10.0\OrbitObserver.dll"
         "$project\testing\driver\bin\Release\net10.0\NavRaidDriver.dll", "$project\testing\Scanner\bin\Release\net10.0\NavScanner.dll"
         "$project\testing\catalog.py", "$project\testing\driver\launch.py", "$work\observers\Stock\RaidObserver.dll"
